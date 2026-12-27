@@ -50,3 +50,7 @@
 `.vsix` のファイルを、VS Code の拡張機能の画面の「…」→「VSIX からのインストール」で選ぶ。または `code --install-extension shirube-0.2.0.vsix`。
 
 `.vsix` を作るとき：`npx @vscode/vsce package --allow-missing-repository --no-rewrite-relative-links --out dist/`
+
+## ライセンス
+
+[MIT License](LICENSE)。**商用利用 OK**。会社の仕事でも、個人でも、無料で使える。改造も再配布もできる（再配布するときは、`LICENSE` の著作権表示とライセンスの文を一緒に入れる）。無保証。
