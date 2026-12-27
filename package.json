@@ -1,0 +1,70 @@
+{
+  "name": "shirube",
+  "displayName": "導（しるべ）",
+  "description": "画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝える。描いた画像と、印ごとの位置とメモの文書を保存する。",
+  "version": "0.1.0",
+  "publisher": "amatsukast",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "annotate",
+    "image",
+    "markup",
+    "ai",
+    "claude"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "shirube.new",
+        "title": "空で開く（スクショを貼る・画像をドラッグ）",
+        "category": "導（しるべ）"
+      },
+      {
+        "command": "shirube.openImage",
+        "title": "導で描く"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "shirube.openImage",
+          "when": "resourceExtname == .png || resourceExtname == .PNG || resourceExtname == .jpg || resourceExtname == .JPG || resourceExtname == .jpeg || resourceExtname == .JPEG || resourceExtname == .webp || resourceExtname == .WEBP || resourceExtname == .gif || resourceExtname == .GIF || resourceExtname == .bmp || resourceExtname == .BMP || resourceExtname == .avif || resourceExtname == .AVIF",
+          "group": "navigation@8"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "shirube.openImage",
+          "when": "resourceExtname == .png || resourceExtname == .PNG || resourceExtname == .jpg || resourceExtname == .JPG || resourceExtname == .jpeg || resourceExtname == .JPEG || resourceExtname == .webp || resourceExtname == .WEBP || resourceExtname == .gif || resourceExtname == .GIF || resourceExtname == .bmp || resourceExtname == .BMP || resourceExtname == .avif || resourceExtname == .AVIF",
+          "group": "1_open"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "shirube.openImage",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "導（しるべ）",
+      "properties": {
+        "shirube.saveFolder": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "描いた物を保存するフォルダ。空なら、ワークスペースの最初のフォルダの `.shirube/`（Git に混ざらないように `.gitignore` も置く）。相対パスは、ワークスペースの最初のフォルダから数える。"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__';">
+<title>導（しるべ）</title>
+<!-- 導（しるべ）: 画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝えるページ。VS Code のタブ（webview）の中で動く。
+     画像の読み込みとファイルへの保存は extension.js が受け持ち、このページとは postMessage でやりとりする。
+     保存する物は、印を描いた画像（_marked.jpg）・元の画像（_orig.jpg）・印ごとの番号と位置とメモの文書（.md）。
+     印の位置は元の画像の画素で書く（表示の拡大・移動に関係なく、元の画像のどこかが分かる）。 -->
+<style>
+/* 画像を広く見せる配置: 左にツールの棚、下にツールの帯、画像の上にファイル名と保存など、右にメモの引き出し。
+   右ボタンのメニューは細い輪で、上下左右が形、斜めの丸い点が色、真ん中は透かす。 */
+:root{--bg:#222326;--panel:#33353a;--panel2:#3b3d43;--line:#44464d;--text:#dcdde0;--sub:#8e9198;--sel:#55585f}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.5 "BIZ UDPGothic","BIZ UDPゴシック","Yu Gothic UI",sans-serif;font-feature-settings:"tnum"}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+::selection{background:#5b5e66}
+.ic{width:20px;height:20px;display:block;pointer-events:none}
+kbd{font:10px "BIZ UDPGothic",sans-serif;color:var(--sub)}
+#shelf{position:absolute;left:0;top:0;bottom:0;width:52px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:3px;z-index:3}
+#stage{position:absolute;top:0;bottom:0;left:52px;right:300px;overflow:hidden;background:var(--bg)}
+body.closed #stage{right:0}
+#cv,#bg{position:absolute;inset:0;width:100%;height:100%}
+#cv{cursor:crosshair;touch-action:none}
+#bg{pointer-events:none}
+#hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--sub);font-size:14px;pointer-events:none;text-align:center;line-height:2.1}
+.float{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;gap:2px;padding:3px;z-index:4}
+#name{left:12px;top:12px;padding:5px 10px;gap:10px}#name b{letter-spacing:.06em}#stat{color:var(--sub)}
+#acts{right:12px;top:12px}#acts .b{white-space:nowrap}
+/* タブが狭い時: ファイル名と知らせを 2 行目へ下げ、もっと狭ければキーの表示を隠す（ボタンと重なって、保存の知らせが読めなくなるため） */
+#stage{container-type:inline-size}
+@container (max-width:760px){#name{top:56px;max-width:calc(100% - 110px)}#stat{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@container (max-width:500px){#acts kbd{display:none}}
+.b{display:flex;align-items:center;gap:6px;height:30px;padding:0 8px;border-radius:4px;color:var(--text)}
+.b:hover,.t:hover{background:var(--panel2)}
+.b.save{background:#4a4d54}.b.save:hover{background:#565961}
+#bar{left:50%;bottom:14px;transform:translateX(-50%);padding:5px;gap:3px}
+.t{position:relative;width:40px;height:40px;border-radius:4px;display:grid;place-items:center;color:#c9cace}
+.t.on{background:var(--sel);color:#fff}
+.t kbd{position:absolute;right:3px;bottom:1px;font-size:9.5px}.t.on kbd{color:#d0d1d4}
+.vs{width:1px;height:28px;background:var(--line);margin:0 5px}.hs{width:28px;height:1px;background:var(--line);margin:5px 0}
+.chip{width:16px;height:16px;border-radius:3px;margin:0 3px}.chip.on{outline:2px solid #fff;outline-offset:1px}
+.col{display:flex;flex-direction:column;align-items:center;gap:7px;padding:3px 0}.col .chip{width:18px;height:18px;margin:0}
+.sz{display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--sub);font-size:12px;height:30px}
+.sz.v{flex-direction:column;gap:2px;padding:4px 0 2px;font-size:11px;height:auto}
+.sz i{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--text)}
+#width{display:none}
+#drawer{position:absolute;top:0;right:0;bottom:0;width:300px;background:var(--panel);border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto;z-index:3}
+body.closed #drawer{display:none}
+#openDrawer{display:none;right:12px;top:56px}body.closed #openDrawer{display:flex}
+.dh{display:flex;align-items:center;gap:6px;color:var(--sub);font-size:12px}.dh .x{margin-left:auto;color:var(--sub);font-size:12px}.dh .x:hover{color:var(--text)}
+textarea{width:100%;resize:vertical;background:#2a2b2f;border:1px solid var(--line);border-radius:3px;color:var(--text);font:inherit;padding:6px 8px}
+textarea:focus{outline:none;border-color:#7a7d85}
+#memo{height:52px}
+.mk{display:grid;grid-template-columns:22px 1fr 18px;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.mk.hl .no{box-shadow:0 0 0 2px #fff}
+.mk .no{width:22px;height:22px;border-radius:50%;color:#fff;font-weight:700;font-size:12px;display:grid;place-items:center}
+.mk .kind{font-size:11.5px;color:var(--sub);margin-bottom:3px}
+.mk textarea{height:46px}
+.mk .del{color:var(--sub);font-size:15px;line-height:1;height:20px}.mk .del:hover{color:var(--text)}
+.help{font-size:11.5px;color:var(--sub);line-height:1.8;margin-top:auto;padding-top:10px;border-top:1px solid var(--line)}
+#pie{position:absolute;width:240px;height:240px;margin:-120px 0 0 -120px;display:none;z-index:10;pointer-events:none;overflow:visible}
+#pie .sec{fill:#2f3136;stroke:#505259;stroke-width:1;opacity:.96}
+#pie .sec.hot{fill:#55585f;stroke:#e9eaec;stroke-width:1.5}
+#pie .sec.cur{stroke:#c9cace;stroke-dasharray:3 3}
+#pie .sec.hot.cur{stroke:#e9eaec;stroke-dasharray:none}
+#pie .pic{color:#e3e4e7}#pie .pic.hot{color:#fff}
+#pie text{font:10px "BIZ UDPGothic",sans-serif;fill:#8e9198;text-anchor:middle;dominant-baseline:middle}
+#pie .hub{fill:rgba(20,21,24,.18);stroke:#505259}
+#pie .dot{stroke:none}#pie .dot.cur{stroke:#fff;stroke-width:2}
+</style>
+</head>
+<body>
+<nav id="shelf"></nav>
+<main id="stage"><canvas id="bg"></canvas><canvas id="cv"></canvas><svg id="pie" viewBox="-120 -120 240 240"></svg>
+  <div id="hint">スクショを貼る（Ctrl+V）か、Shift を押しながら画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」</div>
+  <div class="float" id="name"><b>導</b><span id="stat">しるべ</span></div>
+  <div class="float" id="acts"></div>
+  <div class="float" id="bar"></div>
+  <button class="float b" id="openDrawer" title="メモを開く"></button>
+</main>
+<aside id="drawer">
+  <div class="dh"><span id="memoIc"></span>全体のメモ<button class="x" id="closeDrawer">閉じる ›</button></div>
+  <textarea id="memo" placeholder="何についての指示か（例：タイトル画面のボタンの並び）"></textarea>
+  <div class="dh">印ごとのメモ</div>
+  <div id="list"></div>
+  <div class="help">左ドラッグ：描く／ホイール：拡大・縮小／Ctrl＋ホイール：線の太さ<br>中ボタンのドラッグか、Space を押しながら左ドラッグ：動かす／F：全体を見る<br>描いている途中に Shift：ペンは描き始めからまっすぐ（離すとまた自由な線）、矢印は 45° きざみ、丸は正円、四角は正方形<br>右ボタン：形と色のメニュー（押したまま向けて離す、か、右クリックしてから選ぶ。真ん中で離すと取り消し）<br>Shift を短く押す：消しゴムの入・切（押している間だけでも使える。矢印・丸・四角は丸ごと、ペンはなぞった所だけ消える）<br>1〜5：ペン・矢印・丸・四角・消しゴム／Ctrl+Z：一つ戻す／Ctrl+Shift+Z：やり直す／Ctrl+S：保存</div>
+</aside>
+<input type="range" id="width" min="1" max="40" value="5">
+<script nonce="__NONCE__">
+(() => {
+  const vscode = acquireVsCodeApi();
+  const $ = (id) => document.getElementById(id);
+  // 画面は 2 枚: 下の bg は画像だけ（拡大・縮小・パンした時だけ描き直す）、上の cv は印とカーソルの円（描いている間はこちらだけ描き直す）。分けておくと軽い
+  const cv = $('cv'), ctx = cv.getContext('2d'), bg = $('bg'), bctx = bg.getContext('2d');
+  const COLORS = [['赤', '#e5484d'], ['青', '#3e7bfa'], ['緑', '#2fb36b'], ['黄', '#f2c230']];
+  // 画面のアイコン（24 の枠、線の太さをそろえた 1 つの描き方）
+  const ICONS = {
+    pen: '<path d="M4 20l1.2-4.4L15.6 5.2a2 2 0 012.8 0l.4.4a2 2 0 010 2.8L8.4 18.8z"/><path d="M13.5 7.3l3.2 3.2"/>',
+    arrow: '<path d="M5 19L18.5 5.5"/><path d="M10 5h9v9"/>',
+    ellipse: '<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>',
+    rect: '<rect x="4" y="6" width="16" height="12" rx="1"/>',
+    eraser: '<path d="M8.5 19.5L3.8 14.8a1.5 1.5 0 010-2.1l8.9-8.9a1.5 1.5 0 012.1 0l5.4 5.4a1.5 1.5 0 010 2.1l-8.2 8.2z"/><path d="M9 9.5l6 6"/><path d="M11 19.5h9"/>',
+    undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/>',
+    redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/>',
+    fit: '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>',
+    save: '<path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
+    folder: '<path d="M3 6.5h6l2 2h10v10.5H3z"/>',
+    image: '<rect x="3.5" y="5" width="17" height="14" rx="1"/><path d="M3.5 16l5-5 4 4 2.5-2.5 5.5 5.5"/><circle cx="15.5" cy="9.5" r="1.5"/>',
+    memo: '<path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/><path d="M8 9h8M8 12.5h5"/>',
+  };
+  const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
+  const TOOLS = [['pen', 1, 'ペン'], ['arrow', 2, '矢印'], ['ellipse', 3, '丸'], ['rect', 4, '四角'], ['eraser', 5, '消しゴム（Shift を短く押しても入・切。押している間だけでも使える）']];
+  const toolBtns = () => TOOLS.map(([k, n, nm]) => `<button class="t${k === 'pen' ? ' on' : ''}" data-tool="${k}" title="${nm}（${n}）">${icon(k)}<kbd>${n}</kbd></button>`).join('');
+  const chips = () => COLORS.map(([nm, c], i) => `<button class="chip${i === 0 ? ' on' : ''}" data-c="${i}" title="${nm}" style="background:${c}"></button>`).join('');
+  $('shelf').innerHTML = toolBtns() + `<span class="hs"></span><span class="col">${chips()}</span><span class="hs"></span><span class="sz v" title="線の太さ（Ctrl＋ホイール）"><i></i><b class="szv">5</b></span>`;
+  $('bar').innerHTML = toolBtns() + `<span class="vs"></span>${chips()}<span class="vs"></span><span class="sz" title="線の太さ（Ctrl＋ホイール）"><i></i><b class="szv">5</b></span>`;
+  $('acts').innerHTML = `<button class="b" id="bOpen" title="画像を開く">${icon('image')}開く</button><button class="b" id="bUndo" title="一つ戻す">${icon('undo')}<kbd>Ctrl+Z</kbd></button><button class="b" id="bRedo" title="やり直す（Ctrl+Y でも）">${icon('redo')}<kbd>Ctrl+Shift+Z</kbd></button><button class="b" id="bFit" title="全体を見る">${icon('fit')}<kbd>F</kbd></button><button class="b" id="bFolder" title="保存先のフォルダを選び直す">${icon('folder')}</button><button class="b save" id="bSave" title="保存">${icon('save')}保存<kbd>Ctrl+S</kbd></button>`;
+  $('memoIc').innerHTML = icon('memo'); $('openDrawer').innerHTML = icon('memo') + 'メモ';
+  $('closeDrawer').onclick = () => { document.body.classList.add('closed'); resize(); };
+  $('openDrawer').onclick = () => { document.body.classList.remove('closed'); resize(); };
+  const KIND = { arrow: '矢印', pen: 'ペン', ellipse: '丸', rect: '四角', eraser: '消しゴム' };
+  const st = { img: null, name: '', source: '', W: 0, H: 0, marks: [], tool: 'pen', color: 0, view: { s: 1, ox: 0, oy: 0 }, draw: null, pan: null, hl: -1, shift: false, erase: null, mouse: null, pie: null, hist: [], redo: [], space: false, penW: 5, eraseSize: 24, shiftAt: 0, shiftUsed: false, prevTool: 'pen' };
+  const tool = () => (st.shift ? 'eraser' : st.tool);   // Shift を押している間は消しゴム（短く押して離すと、消しゴムの入・切）
+
+  // ---- 色と道具のボタン ----
+  document.querySelectorAll('.chip').forEach((b) => (b.onclick = () => setColor(+b.dataset.c)));
+  function setColor(i) { st.color = i; document.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', +b.dataset.c === i)); updateCursor(); }
+  function setTool(t) { if (t === 'eraser' && st.tool !== 'eraser') st.prevTool = st.tool; st.tool = t; document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t)); updateCursor(); }
+  // カーソル: 十字（描く所は左上の (8, 8)）の右下に、今の道具の小さな絵を今の色で出す
+  const ICON = {
+    arrow: '<path d="M16 29 L28 17"/><path d="M21 17 H28 V24"/>',
+    pen: '<path d="M15 28 C18 20 21 30 24 22 S28 18 30 16"/>',
+    ellipse: '<ellipse cx="23" cy="23" rx="7.5" ry="5.5"/>',
+    rect: '<rect x="15.5" y="17.5" width="14" height="11"/>',
+  };
+  // 太さのスライダー: 消しゴムの間は消しゴムの大きさ（直径、画面の画素）、ほかは線の太さ。Photoshop のように別々に覚える
+  function syncSlider() { const w = $('width'), er = tool() === 'eraser'; w.min = er ? 4 : 1; w.max = er ? 120 : 40; w.value = er ? st.eraseSize : st.penW; showSize(); }
+  function showSize() { document.querySelectorAll('.szv').forEach((el) => (el.textContent = $('width').value)); document.querySelectorAll('.sz').forEach((el) => (el.title = tool() === 'eraser' ? '消しゴムの大きさ（Ctrl＋ホイール）' : '線の太さ（Ctrl＋ホイール）')); }
+  $('width').oninput = () => { if (tool() === 'eraser') st.eraseSize = +$('width').value; else st.penW = +$('width').value; render(); };
+  function updateCursor() {
+    syncSlider();
+    const t = tool(), col = t === 'eraser' ? '#f9a8d4' : COLORS[st.color][1], ic = ICON[t];
+    const cross = '<path d="M8 1 V15 M1 8 H15" stroke="#fff" stroke-width="3"/><path d="M8 1 V15 M1 8 H15" stroke="#000" stroke-width="1"/>';
+    const body = t === 'eraser'   // 消しゴム: 斜めに置いた消しゴム（先が桃色、胴が水色）
+      ? '<g stroke-linejoin="round"><path d="M13 25 L22 16 L29 23 L20 32 Z" fill="#fff" stroke="#fff" stroke-width="4"/><path d="M13 25 L17 21 L24 28 L20 32 Z" fill="#f9a8d4" stroke="#333" stroke-width="1.2"/><path d="M17 21 L22 16 L29 23 L24 28 Z" fill="#7dd3fc" stroke="#333" stroke-width="1.2"/></g>'
+      : `<g stroke="#fff" stroke-width="5" stroke-linejoin="round">${ic}</g><g stroke="${col}" stroke-width="2.5" stroke-linejoin="round">${ic}</g>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g stroke-linecap="round" fill="none">${cross}${body}</g></svg>`;
+    cv.style.cursor = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 8 8, crosshair`;
+  }
+  document.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+
+  // ---- 画像を入れる（貼る・ドラッグ・開く）----
+  function loadBlob(blob, name, source) {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { st.img = im; st.W = im.naturalWidth; st.H = im.naturalHeight; st.name = name || 'image'; st.source = source || ''; st.marks = []; st.hist = []; st.redo = []; $('memo').value = ''; $('hint').style.display = 'none'; fit(); renderList(); status(`${st.name}　${st.W}×${st.H}`); };
+    im.onerror = () => { URL.revokeObjectURL(url); status('画像として読めませんでした'); };
+    im.src = url;
+  }
+  window.addEventListener('paste', (e) => { if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') return; for (const it of e.clipboardData.items) if (it.type.startsWith('image/')) { loadBlob(it.getAsFile(), 'paste'); e.preventDefault(); return; } });
+  // ドラッグ: OS のファイルは中身（files）が、VS Code のエクスプローラーからは URI の一覧が届く。どちらも VS Code の決まりで Shift を押しながら落とす
+  $('stage').addEventListener('dragover', (e) => e.preventDefault());
+  $('stage').addEventListener('drop', (e) => {
+    e.preventDefault();
+    const uris = (e.dataTransfer.getData('application/vnd.code.uri-list') || e.dataTransfer.getData('text/uri-list')).split(/\r?\n/).filter((l) => l && !/^(#|https?:)/.test(l));   // ブラウザから落とした画像は URL でなく中身（files）で受ける
+    if (uris.length) { vscode.postMessage({ type: 'openUri', uri: uris[0] }); return; }
+    const f = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/')); if (f) loadBlob(f, f.name.replace(/\.[^.]+$/, ''));
+  });
+  $('bOpen').onclick = () => vscode.postMessage({ type: 'pickImage' });
+
+  // ---- 表示（拡大・移動）----
+  function resize() { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1; cv.width = bg.width = Math.round(r.width * d); cv.height = bg.height = Math.round(r.height * d); bgKey = ''; render(); }
+  function fit() { if (!st.img) return; const s = Math.min(cv.width / st.W, cv.height / st.H) * 0.96; st.view = { s, ox: (cv.width - st.W * s) / 2, oy: (cv.height - st.H * s) / 2 }; render(); }
+  const toImg = (e) => { const r = cv.getBoundingClientRect(), d = cv.width / r.width, v = st.view; return [((e.clientX - r.left) * d - v.ox) / v.s, ((e.clientY - r.top) * d - v.oy) / v.s]; };
+  cv.addEventListener('wheel', (e) => { if (!st.img) return; e.preventDefault();
+    if (e.ctrlKey) { const w = $('width'), er = tool() === 'eraser'; w.value = Math.max(+w.min, Math.min(+w.max, +w.value + (e.deltaY < 0 ? 1 : -1) * (er ? 3 : 1))); if (er) st.eraseSize = +w.value; else st.penW = +w.value; showSize(); st.mouse = toImg(e); requestRender(); return; }   // Ctrl＋ホイール: 線の太さ（消しゴムの間は消しゴムの大きさ）。カーソルのまわりの円がすぐ変わる
+    const r = cv.getBoundingClientRect(), d = cv.width / r.width, mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d, v = st.view, k = Math.exp(-e.deltaY * 0.0015); v.ox = mx - (mx - v.ox) * k; v.oy = my - (my - v.oy) * k; v.s *= k; requestRender(); }, { passive: false });
+  $('bFit').onclick = fit;
+  window.addEventListener('resize', resize);
+
+  // ---- 描く ----
+  const labelR = () => Math.max(14, Math.round(Math.max(st.W, st.H) / 75));   // 番号の丸の大きさ（元の画像の画素）
+  cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  cv.addEventListener('pointerdown', (e) => {
+    if (st.pie) { if (e.button === 0) { pieMove(e); pickPie(); } else closePie(); e.preventDefault(); return; }   // 右クリックで出したメニューは、左クリックで選ぶ
+    if (e.button === 2) { openPie(e); cv.setPointerCapture(e.pointerId); return; }
+    if (!st.img) return; cv.setPointerCapture(e.pointerId);
+    if (e.button === 1 || (e.button === 0 && st.space)) { e.preventDefault(); st.pan = { x: e.clientX, y: e.clientY, ox: st.view.ox, oy: st.view.oy }; cv.style.cursor = 'grabbing'; return; }
+    if (e.button !== 0) return;
+    const p = toImg(e);
+    if (tool() === 'eraser') { if (st.shift) st.shiftUsed = true; pushHist(); st.erase = { last: p, changed: false }; eraseAt(p, p); return; }
+    const w = st.penW / st.view.s * (window.devicePixelRatio || 1);
+    st.draw = { kind: st.tool, color: st.color, w: Math.max(1, w), pts: [p, p] };
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (st.pie) { pieMove(e); return; }
+    if (st.pan) { const d = cv.width / cv.getBoundingClientRect().width; st.view.ox = st.pan.ox + (e.clientX - st.pan.x) * d; st.view.oy = st.pan.oy + (e.clientY - st.pan.y) * d; requestRender(); return; }
+    if (st.img) st.mouse = toImg(e);
+    if (st.erase) { const p = toImg(e); eraseAt(st.erase.last, p); st.erase.last = p; return; }
+    if (!st.draw) { if (st.img) requestRender(); return; }   // カーソルのまわりの円（消しゴムの丸）を動かす
+    if (st.draw.kind === 'pen') {
+      // ペン: ブラウザが間引いた途中の動きも拾い（getCoalescedEvents）、手ぶれ補正（STAB の割合だけカーソルへ寄せる）をかけてから点にする
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e], dr = st.draw;
+      if (dr.line) { const p = toImg(e); dr.raw = dr.sm = p; dr.pts = dr.line.concat([p]); requestRender(); return; }   // 途中で Shift: 押した所からカーソルまで直線
+      for (const ev of (evs.length ? evs : [e])) {
+        const p = toImg(ev); dr.sm = dr.sm ? [dr.sm[0] + (p[0] - dr.sm[0]) * STAB, dr.sm[1] + (p[1] - dr.sm[1]) * STAB] : p; dr.raw = p;
+        const q = dr.pts[dr.pts.length - 1]; if (Math.hypot(dr.sm[0] - q[0], dr.sm[1] - q[1]) * st.view.s > 1.5) dr.pts.push(dr.sm);
+      }
+    } else { st.draw.rawEnd = toImg(e); st.draw.pts[1] = shaped(st.draw, st.draw.rawEnd); }
+    requestRender();
+  });
+  // ---- 描いている途中の Shift: 形を整える（Photoshop と同じ）。ペンは描き始めからまっすぐ、矢印は 45° きざみ、丸は正円、四角は正方形 ----
+  function shaped(dr, p) {
+    if (!dr.constrain) return p;
+    const a = dr.pts[0], dx = p[0] - a[0], dy = p[1] - a[1];
+    if (dr.kind === 'arrow') { const len = Math.hypot(dx, dy), ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); return [a[0] + len * Math.cos(ang), a[1] + len * Math.sin(ang)]; }
+    const m = Math.max(Math.abs(dx), Math.abs(dy)); return [a[0] + Math.sign(dx || 1) * m, a[1] + Math.sign(dy || 1) * m];
+  }
+  function startLine(dr) {   // ペン: それまで手で描いた線は捨てて、描き始めた点からまっすぐ
+    const q = dr.pts[0]; dr.line = [q, q.slice()];   // 同じ点を 2 つ置くと、曲線でつないでも角がとがる
+  }
+  function endLine(dr) {   // 直線を確定: 消しゴムで途中も消せるように、まっすぐな所に点を細かく入れる
+    const a = dr.line[dr.line.length - 1], b = dr.pts[dr.pts.length - 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * st.view.s / 3));
+    dr.pts = dr.line.concat(Array.from({ length: n }, (_, i) => [a[0] + (b[0] - a[0]) * (i + 1) / n, a[1] + (b[1] - a[1]) * (i + 1) / n]), [b.slice()]);
+    dr.line = null; dr.sm = b; dr.raw = b;
+  }
+  function shiftWhileDrawing(on) {   // 描いている途中に Shift を押した・離した
+    const dr = st.draw; dr.constrain = on;
+    if (dr.kind === 'pen') { if (on) startLine(dr); else if (dr.line) endLine(dr); }
+    else if (dr.rawEnd) dr.pts[1] = shaped(dr, dr.rawEnd);
+    requestRender();
+  }
+  const STAB = 0.5;   // 手ぶれ補正の強さ（1 で補正なし。小さいほど線がなめらかになり、遅れて付いてくる）
+  const endPointer = (e) => {
+    if (st.pie) { if (e && e.button === 2 && !st.pie.sticky) releasePie(); return; }
+    if (st.pan) { st.pan = null; if (st.space) cv.style.cursor = 'grab'; else updateCursor(); return; }
+    if (st.erase) { if (!st.erase.changed) { st.hist.pop(); st.redo = st.redoBak || []; } st.erase = null; return; }   // 何も消えなかったら、覚えた状態とやり直しを元に戻す
+    const m = st.draw; if (m && m.line) endLine(m); st.draw = null; if (!m) return;
+    if (m.kind === 'pen' && m.raw) { const q = m.pts[m.pts.length - 1]; if (Math.hypot(m.raw[0] - q[0], m.raw[1] - q[1]) * st.view.s > 1.5) m.pts.push(m.raw); } delete m.sm; delete m.raw;   // 補正で遅れた分、終わりはカーソルの所まで引く
+    const xs = m.pts.map((q) => q[0]), ys = m.pts.map((q) => q[1]), size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) * st.view.s;
+    if (size < 6) { render(); return; }   // ただのクリックは印にしない
+    if (m.kind === 'pen') { m.segs = [m.pts]; delete m.pts; }   // ペンは線の集まり（消しゴムで切れると増える）
+    pushHist(); m.note = ''; st.marks.push(m); renumber(); renderList(); render(); const last = $('list').lastElementChild; if (last) last.scrollIntoView({ block: 'nearest' });
+  };
+  cv.addEventListener('pointerup', endPointer); cv.addEventListener('pointercancel', endPointer);
+  cv.addEventListener('pointerleave', () => { st.mouse = null; render(); });
+
+  // ---- 消しゴム（矢印・丸・四角は触れたら丸ごと、ペンはなぞった所の点だけ消す）----
+  const segDist = (p, a, b) => { const ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l)) : 0; return Math.hypot(a[0] + ex * t - p[0], a[1] + ey * t - p[1]); };
+  const eraseR = () => st.eraseSize / 2 * (cv.width / cv.getBoundingClientRect().width) / st.view.s;   // 消しゴムの半径（大きさは直径。画面の画素）
+  function outline(m) {   // 矢印・丸・四角の線（点の並び）
+    const [a, b] = [m.pts[0], m.pts[m.pts.length - 1]];
+    if (m.kind === 'arrow') return [a, b];
+    if (m.kind === 'rect') { const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]); return [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]; }
+    const cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, rx = Math.abs(b[0] - a[0]) / 2, ry = Math.abs(b[1] - a[1]) / 2;
+    return Array.from({ length: 49 }, (_, i) => [cx + rx * Math.cos(i / 48 * Math.PI * 2), cy + ry * Math.sin(i / 48 * Math.PI * 2)]);
+  }
+  function eraseAt(p0, p1) {
+    const r = eraseR(); let changed = false;
+    const n = Math.max(1, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / (r * 0.5))), path = Array.from({ length: n + 1 }, (_, i) => [p0[0] + (p1[0] - p0[0]) * i / n, p0[1] + (p1[1] - p0[1]) * i / n]);
+    const near = (q, w) => path.some((c) => Math.hypot(q[0] - c[0], q[1] - c[1]) < r + w / 2);
+    st.marks = st.marks.filter((m) => {
+      if (m.kind !== 'pen') { const o = outline(m); for (let i = 1; i < o.length; i++) if (path.some((c) => segDist(c, o[i - 1], o[i]) < r + m.w / 2)) { changed = true; return false; } return true; }
+      const out = [];
+      for (const sg of m.segs) { let run = []; for (const q of sg) { if (near(q, m.w)) { changed = true; if (run.length > 1) out.push(run); run = []; } else run.push(q); } if (run.length > 1) out.push(run); }
+      m.segs = out; return out.length > 0;
+    });
+    if (changed) { st.erase.changed = true; renumber(); renderList(); }
+    requestRender();
+  }
+
+  // ---- 右ボタンのメニュー（バウムクーヘンの形）----
+  // 上下左右の大きい扇（60°）が形、斜めの小さい扇（30°）が色。真ん中の穴は取り消し。
+  // 決め方: 押したまま向けて離すと決定。出てすぐ（0.35 秒以内）真ん中で離すと出たままにして、クリックで決定。長押しのあと真ん中で離すと取り消し。
+  const PIE = [{ at: -90, w: 60, tool: 'pen' }, { at: -45, w: 30, color: 0 }, { at: 0, w: 60, tool: 'arrow' }, { at: 45, w: 30, color: 1 }, { at: 90, w: 60, tool: 'ellipse' }, { at: 135, w: 30, color: 2 }, { at: 180, w: 60, tool: 'rect' }, { at: -135, w: 30, color: 3 }];
+  const PIE_R = 112, PIE_RING = 66, PIE_HUB = 30, PIE_KEY = { pen: 1, arrow: 2, ellipse: 3, rect: 4 };   // 外の半径 / 輪の内側（真ん中は透かして画像を見せる）/ 取り消しの半径
+  function drawPie() {
+    const rad = (d) => d * Math.PI / 180, P = (r, d) => [r * Math.cos(rad(d)), r * Math.sin(rad(d))], pt = (r, d) => P(r, d).map((v) => v.toFixed(1)).join(' ');
+    let h = '';
+    PIE.forEach((p, i) => {
+      const a = p.at - p.w / 2 + 0.8, b = p.at + p.w / 2 - 0.8, cur = p.tool ? p.tool === st.tool : p.color === st.color, [x, y] = P((PIE_R + PIE_RING) / 2, p.at);
+      h += `<path class="sec${p.tool && cur ? ' cur' : ''}" data-i="${i}" d="M ${pt(PIE_RING, a)} L ${pt(PIE_R, a)} A ${PIE_R} ${PIE_R} 0 0 1 ${pt(PIE_R, b)} L ${pt(PIE_RING, b)} A ${PIE_RING} ${PIE_RING} 0 0 0 ${pt(PIE_RING, a)} Z"/>`;
+      if (p.tool) h += `<g class="pic" data-i="${i}" transform="translate(${(x - 11).toFixed(1)},${(y - 14).toFixed(1)})"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[p.tool]}</svg></g><text x="${x.toFixed(1)}" y="${(y + 14).toFixed(1)}">${PIE_KEY[p.tool]}</text>`;
+      else h += `<circle class="dot${cur ? ' cur' : ''}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7.5" fill="${COLORS[p.color][1]}"/>`;
+    });
+    $('pie').innerHTML = h + `<circle class="hub" r="${PIE_RING}"/><circle r="4" fill="#26272b" stroke="#e9eaec"/>`;
+  }
+  function openPie(e) {
+    const r = $('stage').getBoundingClientRect(), x = Math.min(Math.max(e.clientX, r.left + PIE_R + 4), r.right - PIE_R - 4), y = Math.min(Math.max(e.clientY, r.top + PIE_R + 4), r.bottom - PIE_R - 4);   // 端で出しても扇が切れないように、中心を内側へ寄せる
+    st.pie = { cx: x, cy: y, hi: -1, sticky: false, at: performance.now() };
+    drawPie(); const el = $('pie'); el.style.left = (x - r.left) + 'px'; el.style.top = (y - r.top) + 'px'; el.style.display = 'block'; pieMove(e);
+  }
+  function pieMove(e) {
+    const dx = e.clientX - st.pie.cx, dy = e.clientY - st.pie.cy, d = Math.atan2(dy, dx) * 180 / Math.PI;
+    st.pie.hi = Math.hypot(dx, dy) < PIE_HUB ? -1 : PIE.findIndex((p) => Math.abs(((d - p.at + 540) % 360) - 180) <= p.w / 2);
+    $('pie').querySelectorAll('.sec,.pic').forEach((el) => el.classList.toggle('hot', +el.dataset.i === st.pie.hi));
+  }
+  function releasePie() {   // 右ボタンを離した
+    if (st.pie.hi >= 0) { pickPie(); return; }
+    if (performance.now() - st.pie.at < 350) st.pie.sticky = true; else closePie();
+  }
+  function pickPie() { const it = PIE[st.pie.hi]; if (it) { if (it.tool) setTool(it.tool); else setColor(it.color); } closePie(); }
+  function closePie() { st.pie = null; $('pie').style.display = 'none'; render(); }
+
+  function drawMark(c, m, hl) {
+    const col = COLORS[m.color][1], segs = m.segs || [m.pts], first = segs[0], [a, b] = [first[0], first[first.length - 1]];
+    c.save(); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = m.w * (hl ? 1.6 : 1); c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath();
+    if (m.kind === 'pen') {   // 点の中間を通る曲線でつなぐ（角が出ない）
+      for (const sg of segs) { c.moveTo(sg[0][0], sg[0][1]); for (let i = 1; i < sg.length - 1; i++) c.quadraticCurveTo(sg[i][0], sg[i][1], (sg[i][0] + sg[i + 1][0]) / 2, (sg[i][1] + sg[i + 1][1]) / 2); const z = sg[sg.length - 1]; c.lineTo(z[0], z[1]); }
+      c.stroke();
+    }
+    else if (m.kind === 'arrow') {
+      c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), hs = Math.max(m.w * 4, 12);
+      c.beginPath(); c.moveTo(b[0], b[1]); c.lineTo(b[0] - hs * Math.cos(ang - 0.45), b[1] - hs * Math.sin(ang - 0.45)); c.lineTo(b[0] - hs * Math.cos(ang + 0.45), b[1] - hs * Math.sin(ang + 0.45)); c.closePath(); c.fill();
+    } else if (m.kind === 'ellipse') { c.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, Math.PI * 2); c.stroke(); }
+    else { c.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); }
+    if (m.no) {   // 番号: layoutLabels で決めた場所。描き始めからずらした時は、細い線で描き始めとつなぐ
+      const r = labelR(), lp = m.lp || anchorOf(m);
+      if (m.lp && (m.lp[0] !== m.anchor[0] || m.lp[1] !== m.anchor[1])) { c.beginPath(); c.moveTo(m.anchor[0], m.anchor[1]); c.lineTo(lp[0], lp[1]); c.lineWidth = Math.max(1.5, r * 0.12); c.strokeStyle = col; c.stroke(); }
+      c.beginPath(); c.arc(lp[0], lp[1], r, 0, Math.PI * 2); c.fillStyle = col; c.fill(); c.lineWidth = Math.max(2, r * 0.15); c.strokeStyle = '#fff'; c.stroke();
+      c.fillStyle = '#fff'; c.font = `bold ${Math.round(r * 1.2)}px "Yu Gothic UI",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(m.no), lp[0], lp[1] + r * 0.05);
+    }
+    c.restore();
+  }
+  // ---- 番号の置き場所（ほかの番号や線と重ならない所を探す）----
+  function anchorOf(m) { const segs = m.segs || [m.pts], f = segs[0], a = f[0], b = f[f.length - 1]; return m.kind === 'ellipse' || m.kind === 'rect' ? [Math.min(a[0], b[0]), Math.min(a[1], b[1])] : a; }
+  function densify(poly, step) { const out = []; for (let i = 1; i < poly.length; i++) { const a = poly[i - 1], b = poly[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step)); for (let k = 0; k < n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } out.push(poly[poly.length - 1]); return out; }
+  function strokePts(m) { const step = Math.max(3, labelR() / 3); if (m.kind === 'pen') return m.segs.flatMap((g) => densify(g, step)); return densify(outline(m), step); }   // 線の上の点（重なりの判定に使う）
+  function layoutLabels() {
+    const r = labelR(), placed = [], pts = st.marks.map((m) => (m.kind === 'pen' && !m.segs ? [] : strokePts(m)));
+    st.marks.forEach((m, i) => {
+      const a = anchorOf(m), d = r * 2.4, cands = [a];
+      for (let k = 0; k < 8; k++) cands.push([a[0] + d * Math.cos(k * Math.PI / 4 - Math.PI / 2), a[1] + d * Math.sin(k * Math.PI / 4 - Math.PI / 2)]);
+      for (let k = 0; k < 8; k++) cands.push([a[0] + 2 * d * Math.cos(k * Math.PI / 4 - Math.PI / 2), a[1] + 2 * d * Math.sin(k * Math.PI / 4 - Math.PI / 2)]);
+      const free = (q) => q[0] > r && q[1] > r && q[0] < st.W - r && q[1] < st.H - r && placed.every((p) => Math.hypot(p[0] - q[0], p[1] - q[1]) > r * 2.3)
+        && pts.every((ps, j) => j === i || ps.every((p) => Math.hypot(p[0] - q[0], p[1] - q[1]) > r + st.marks[j].w));
+      m.anchor = a; m.lp = cands.find(free) || a; placed.push(m.lp);
+    });
+  }
+  // 重なっている印の組（線どうしが、太さの半分ずつ＋12 画素より近い、か、番号の丸が重なる）
+  function overlaps() {
+    const pts = st.marks.map(strokePts), r = labelR(), out = [];
+    for (let i = 0; i < st.marks.length; i++) for (let j = i + 1; j < st.marks.length; j++) {
+      const A = st.marks[i], B = st.marks[j], lim = (A.w + B.w) / 2 + 12;
+      const near = pts[i].some((p) => pts[j].some((q) => Math.abs(p[0] - q[0]) < lim && Math.abs(p[1] - q[1]) < lim && Math.hypot(p[0] - q[0], p[1] - q[1]) < lim));
+      if (near || Math.hypot(A.lp[0] - B.lp[0], A.lp[1] - B.lp[1]) < r * 2) out.push([A.no, B.no]);
+    }
+    return out;
+  }
+  let renderQueued = false;   // マウスが動くたびでなく、画面の更新 1 回につき 1 回だけ描き直す
+  function requestRender() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; render(); }); }
+  // 画像の 1 枚: 表示（拡大・位置）が変わった時だけ描き直す。続けて変わっている間（パン・ホイール）は縮小の質を中に落とし、止まって 0.25 秒で最高の質で描き直す
+  let bgKey = '', bgLast = 0, bgTimer = null;
+  function renderBg() {
+    const v = st.view, key = st.img ? `${st.img.src}|${v.s}|${v.ox}|${v.oy}|${bg.width}|${bg.height}` : 'none';
+    if (key === bgKey) return;
+    const now = performance.now(), busy = bgKey !== '' && now - bgLast < 250; bgKey = key; bgLast = now;
+    bctx.setTransform(1, 0, 0, 1, 0, 0); bctx.clearRect(0, 0, bg.width, bg.height); if (!st.img) return;
+    bctx.setTransform(v.s, 0, 0, v.s, v.ox, v.oy); bctx.imageSmoothingQuality = busy ? 'medium' : 'high'; bctx.drawImage(st.img, 0, 0);
+    clearTimeout(bgTimer); if (busy) bgTimer = setTimeout(() => { bgKey = ''; bgLast = 0; renderBg(); }, 250);
+  }
+  function render() {
+    renderBg();
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); if (!st.img) return;
+    const v = st.view; ctx.setTransform(v.s, 0, 0, v.s, v.ox, v.oy);
+    layoutLabels(); st.marks.forEach((m, i) => drawMark(ctx, m, i === st.hl)); if (st.draw) drawMark(ctx, st.draw, false);
+    if (st.mouse && tool() !== 'eraser' && !st.pan && !st.space) {   // Photoshop のブラシと同じ: カーソルのまわりに、今の線の太さの細い円
+      const d = window.devicePixelRatio || 1, rr = Math.max(1.5, st.penW * d / 2) / v.s;
+      ctx.beginPath(); ctx.arc(st.mouse[0], st.mouse[1], rr, 0, Math.PI * 2); ctx.lineWidth = 2.5 / v.s; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.stroke(); ctx.lineWidth = 1 / v.s; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.stroke();
+    }
+    if (tool() === 'eraser' && st.mouse) { ctx.beginPath(); ctx.arc(st.mouse[0], st.mouse[1], eraseR(), 0, Math.PI * 2); ctx.lineWidth = 1.5 / v.s; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.setLineDash([4 / v.s, 4 / v.s]); ctx.strokeStyle = '#000'; ctx.stroke(); ctx.setLineDash([]); }
+  }
+
+  // ---- 印の一覧とメモ ----
+  function renderList() {
+    const L = $('list'); L.innerHTML = '';
+    st.marks.forEach((m, i) => {
+      const d = document.createElement('div'); d.className = 'mk';
+      d.innerHTML = `<div class="no" style="background:${COLORS[m.color][1]}">${m.no}</div><div><div class="kind">${KIND[m.kind]}</div><textarea placeholder="ここをどうしてほしいか"></textarea></div><button class="del" title="この印を消す">×</button>`;
+      const ta = d.querySelector('textarea'); ta.value = m.note; ta.oninput = () => (m.note = ta.value);
+      d.onmouseenter = () => { st.hl = i; d.classList.add('hl'); render(); }; d.onmouseleave = () => { st.hl = -1; d.classList.remove('hl'); render(); };
+      d.querySelector('.del').onclick = () => { pushHist(); st.marks.splice(i, 1); renumber(); st.hl = -1; renderList(); render(); };
+      L.appendChild(d);
+    });
+  }
+  function renumber() { st.marks.forEach((m, i) => (m.no = i + 1)); }   // 番号はいつも残っている印の並び順（戻す・消すと詰め直す）
+  // 一つ戻す: 描く・消しゴムでなぞる・× で消す、の前の状態を覚えておいて戻す（メモは印に付いているので、戻しても残る）
+  const snap = () => ({ arr: st.marks.slice(), segs: new Map(st.marks.filter((m) => m.segs).map((m) => [m, m.segs.map((g) => g.slice())])) });
+  function restore(h) { st.marks = h.arr; for (const [m, g] of h.segs) m.segs = g.map((x) => x.slice()); renumber(); renderList(); render(); }
+  function pushHist() { st.hist.push(snap()); if (st.hist.length > 100) st.hist.shift(); st.redoBak = st.redo; st.redo = []; }   // 新しく描く・消すと、やり直しは消える
+  function undo() { const h = st.hist.pop(); if (!h) return; st.redo.push(snap()); restore(h); }
+  function redo() { const h = st.redo.pop(); if (!h) return; st.hist.push(snap()); restore(h); }
+  $('bRedo').onclick = redo;
+  $('bUndo').onclick = undo;
+  window.addEventListener('keydown', (e) => {
+    const typing = document.activeElement && document.activeElement.tagName === 'TEXTAREA';
+    if (e.key === 'Shift' && st.draw) { if (!e.repeat && !st.draw.constrain) shiftWhileDrawing(true); return; }   // 描いている途中の Shift は、消しゴムでなく形を整える
+    if (e.key === 'Shift') { if (!typing && !st.shift && !e.repeat) { st.shift = true; st.shiftAt = performance.now(); st.shiftUsed = false; updateCursor(); render(); } return; }
+    if (st.shift) st.shiftUsed = true;   // Shift と一緒にほかのキー（Ctrl+Shift+Z など）を押したら、入・切にしない
+    if (e.key === 'Escape' && st.pie) { closePie(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+    if (typing) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+    if (e.key === ' ') { e.preventDefault(); if (!st.space) { st.space = true; if (!st.pan) cv.style.cursor = 'grab'; } return; }   // Space を押しながら左ドラッグで動かす
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) { fit(); return; }
+    const t = { 1: 'pen', 2: 'arrow', 3: 'ellipse', 4: 'rect', 5: 'eraser' }[e.key]; if (t) setTool(t);
+  });
+  // Shift を短く押して離したら、消しゴムの入・切
+  window.addEventListener('keyup', (e) => { if (e.key === 'Shift' && st.draw && st.draw.constrain) shiftWhileDrawing(false); if (e.key === 'Shift' && st.shift) { st.shift = false; if (!st.shiftUsed && performance.now() - st.shiftAt < 300) setTool(st.tool === 'eraser' ? st.prevTool : 'eraser'); updateCursor(); render(); } if (e.key === ' ') { st.space = false; if (!st.pan) updateCursor(); } });
+  window.addEventListener('blur', () => { st.shift = false; st.space = false; updateCursor(); });
+
+  // ---- 保存（_marked.jpg・_orig.jpg・.md を作って extension.js に渡す）----
+  const status = (t) => ($('stat').textContent = t);
+  const R = (v) => Math.round(v), P = (q) => `(${R(q[0])}, ${R(q[1])})`;
+  function where(m) {
+    const [a, b] = m.pts ? [m.pts[0], m.pts[m.pts.length - 1]] : [];
+    if (m.kind === 'arrow') return `${P(a)} → ${P(b)}`;
+    if (m.kind === 'ellipse') return `中心 ${P([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])}・幅 ${R(Math.abs(b[0] - a[0]))}・高さ ${R(Math.abs(b[1] - a[1]))}`;
+    if (m.kind === 'rect') return `左上 ${P([Math.min(a[0], b[0]), Math.min(a[1], b[1])])}・右下 ${P([Math.max(a[0], b[0]), Math.max(a[1], b[1])])}`;
+    return m.segs.map((sg, k) => {   // ペン: 線ごと（消しゴムで切れていると複数）
+      const xs = sg.map((q) => q[0]), ys = sg.map((q) => q[1]), n = sg.length, step = Math.max(1, Math.ceil(n / 16)), thin = sg.filter((_, i) => i % step === 0 || i === n - 1);
+      return `${m.segs.length > 1 ? `線 ${k + 1}: ` : ''}始め ${P(sg[0])} → 終わり ${P(sg[n - 1])}・範囲 左上 ${P([Math.min(...xs), Math.min(...ys)])} 右下 ${P([Math.max(...xs), Math.max(...ys)])}・通った点 ${thin.map(P).join(' ')}`;
+    }).join('<br>');
+  }
+  const clean = (t) => (t || '').replace(/\r?\n/g, ' ').replace(/\|/g, '／').trim();
+  function stamp() { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; }
+  function canvasOf(withMarks) { const c = document.createElement('canvas'); c.width = st.W; c.height = st.H; const g = c.getContext('2d'); g.drawImage(st.img, 0, 0); if (withMarks) { layoutLabels(); st.marks.forEach((m) => drawMark(g, m, false)); } return c; }
+  function canvasOne(m) { const c = document.createElement('canvas'); c.width = st.W; c.height = st.H; const g = c.getContext('2d'); g.drawImage(st.img, 0, 0); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, 0, st.W, st.H); drawMark(g, m, false); return c; }   // 重なっている印を 1 つだけ描いた画像（元の画像は少し暗く）
+  const toJpg = (c) => new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+  $('bFolder').onclick = () => vscode.postMessage({ type: 'pickFolder' });
+  async function save() {
+    if (!st.img) { status('先に画像を入れてください'); return; }
+    status('保存しています…');
+    const base = `${stamp()}_${st.name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}`;
+    layoutLabels(); const ov = overlaps(), ovNos = [...new Set(ov.flat())].sort((x, y) => x - y);
+    const ovLines = ov.length ? ['', '## 重なっている印', '', '全部を重ねた画像では見分けにくいので、重なっている印だけ、1 つずつ描いた画像も書き出した（元の画像は少し暗くしてある）。', '', ...ov.map(([x, y]) => `- ${x} と ${y} が重なっている`), '', ...ovNos.map((n) => `- 印 ${n} だけ: ${base}_m${n}.jpg`)] : [];
+    const md = [`# 導（しるべ） ${base}`, '', `- 印を描いた画像: ${base}_marked.jpg`, `- 元の画像: ${base}_orig.jpg（${st.name}、${st.W}×${st.H} 画素）`, ...(st.source ? [`- 元のファイル: ${st.source}`] : []), '- 位置は元の画像の画素（左上が (0, 0)、右と下が増える）', '', '## 全体のメモ', '', clean($('memo').value) || '（なし）', '', '## 印', '', '| 番号 | 形 | 色 | 位置 | メモ |', '|---|---|---|---|---|',
+      ...st.marks.map((m) => `| ${m.no} | ${KIND[m.kind]} | ${COLORS[m.color][0]} | ${where(m)} | ${clean(m.note) || '（なし）'} |`), ...ovLines, ''].join('\n');
+    const files = [[`${base}_marked.jpg`, await toJpg(canvasOf(true))], [`${base}_orig.jpg`, await toJpg(canvasOf(false))], [`${base}.md`, new Blob([md])]];
+    for (const n of ovNos) files.push([`${base}_m${n}.jpg`, await toJpg(canvasOne(st.marks[n - 1]))]);
+    const out = await Promise.all(files.map(async ([n, b]) => ({ name: n, bytes: new Uint8Array(await b.arrayBuffer()) })));
+    vscode.postMessage({ type: 'save', base, count: st.marks.length, files: out });
+  }
+  $('bSave').onclick = save;
+
+  window.__shirube = { st, loadBlob, save, render };   // 確かめ用
+  // extension.js から: 開く画像の中身（image）と、画面の左上に出す知らせ（status）
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m.type === 'image') loadBlob(new Blob([m.bytes], { type: m.mime }), m.name, m.source);
+    else if (m.type === 'status') status(m.text);
+  });
+  updateCursor(); resize(); window.focus();   // 開いてすぐ Ctrl+V で貼れるように
+  vscode.postMessage({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
