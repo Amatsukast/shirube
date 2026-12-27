@@ -47,9 +47,9 @@
 
 ## 入れ方
 
-`.vsix` のファイルを、VS Code の拡張機能の画面の「…」→「VSIX からのインストール」で選ぶ。または `code --install-extension shirube-0.2.0.vsix`。
+[Releases](https://github.com/Amatsukast/shirube/releases) から `.vsix` をダウンロードして、VS Code の拡張機能の画面の「…」→「VSIX からのインストール」で選ぶ。または `code --install-extension shirube-0.2.0.vsix`。
 
-`.vsix` を作るとき：`npx @vscode/vsce package --allow-missing-repository --no-rewrite-relative-links --out dist/`
+`.vsix` を作るとき：`npx @vscode/vsce package --out dist/`
 
 ## ライセンス
 
