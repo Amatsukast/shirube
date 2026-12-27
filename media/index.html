@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__'; connect-src 'self';">
 <title>導（しるべ）</title>
-<!-- 導（しるべ）: 画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝えるページ。VS Code のタブ（webview）の中で動く。
-     画像の読み込みとファイルへの保存は extension.js が受け持ち、このページとは postMessage でやりとりする。
+<!-- 導（しるべ）: 画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝えるページ。既定のブラウザか、VS Code のタブ（webview）で開く。
+     画像の読み込みとファイルへの保存は extension.js が受け持つ。やりとりのしかたの違いは、下の host にまとめてある。
      保存する物は、印を描いた画像（_marked.jpg）・元の画像（_orig.jpg）・印ごとの番号と位置とメモの文書（.md）。
      印の位置は元の画像の画素で書く（表示の拡大・移動に関係なく、元の画像のどこかが分かる）。 -->
 <style>
@@ -75,7 +75,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
 <body>
 <nav id="shelf"></nav>
 <main id="stage"><canvas id="bg"></canvas><canvas id="cv"></canvas><svg id="pie" viewBox="-120 -120 240 240"></svg>
-  <div id="hint">スクショを貼る（Ctrl+V）か、Shift を押しながら画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」</div>
+  <div id="hint">スクショを貼る（Ctrl+V）か、画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」</div>
   <div class="float" id="name"><b>導</b><span id="stat">しるべ</span></div>
   <div class="float" id="acts"></div>
   <div class="float" id="bar"></div>
@@ -88,11 +88,37 @@ textarea:focus{outline:none;border-color:#7a7d85}
   <div id="list"></div>
   <div class="help">左ドラッグ：描く／ホイール：拡大・縮小／Ctrl＋ホイール：線の太さ<br>中ボタンのドラッグか、Space を押しながら左ドラッグ：動かす／F：全体を見る<br>描いている途中に Shift：ペンは描き始めからまっすぐ（離すとまた自由な線）、矢印は 45° きざみ、丸は正円、四角は正方形<br>右ボタン：形と色のメニュー（押したまま向けて離す、か、右クリックしてから選ぶ。真ん中で離すと取り消し）<br>Shift を短く押す：消しゴムの入・切（押している間だけでも使える。矢印・丸・四角は丸ごと、ペンはなぞった所だけ消える）<br>1〜5：ペン・矢印・丸・四角・消しゴム／Ctrl+Z：一つ戻す／Ctrl+Shift+Z：やり直す／Ctrl+S：保存</div>
 </aside>
-<input type="range" id="width" min="1" max="40" value="5">
+<input type="file" id="file" accept="image/*" hidden><input type="range" id="width" min="1" max="40" value="5">
 <script nonce="__NONCE__">
 (() => {
-  const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
+  // ---- extension.js とのやりとり ----
+  // image(uri): 開く画像 { blob, name, source }（空で開いた時は null）／save(name, blob): 1 つ書いて保存先のフォルダの名前を返す／folder(): 保存先を選び直して、知らせの文を返す
+  function browserHost() {   // ブラウザ: この PC の中だけで受ける extension.js のサーバーに頼む
+    async function ask(url, options) {
+      let r; try { r = await fetch(url, options); } catch (e) { throw new Error('VS Code につながりません（閉じたか、再読み込みした）'); }
+      if (!r.ok) throw new Error(await r.text()); return r;
+    }
+    return {
+      inVsCode: false,
+      async image() { const r = await ask('image'), h = (k) => decodeURIComponent(r.headers.get(k)); return r.status === 204 ? null : { blob: await r.blob(), name: h('X-Name'), source: h('X-Source') }; },
+      save: async (name, blob) => (await ask('save/' + encodeURIComponent(name), { method: 'PUT', body: blob })).text(),
+      folder: async () => (await ask('folder', { method: 'POST' })).text(),
+    };
+  }
+  function vscodeHost() {   // VS Code のタブ: postMessage で頼み、同じ番号の返事を待つ
+    const api = acquireVsCodeApi(), waiting = new Map(); let last = 0;
+    window.addEventListener('message', (e) => { const w = waiting.get(e.data.id); if (!w) return; waiting.delete(e.data.id); if (e.data.error) w.reject(new Error(e.data.error)); else w.resolve(e.data.result); });
+    const ask = (type, data) => new Promise((resolve, reject) => { waiting.set(++last, { resolve, reject }); api.postMessage({ id: last, type, ...data }); });
+    return {
+      inVsCode: true,
+      async image(uri) { const r = await ask('image', { uri }); return r && { blob: new Blob([r.bytes], { type: r.mime }), name: r.name, source: r.source }; },
+      save: async (name, blob) => ask('save', { name, bytes: new Uint8Array(await blob.arrayBuffer()) }),
+      folder: () => ask('folder'),
+    };
+  }
+  const host = typeof acquireVsCodeApi === 'function' ? vscodeHost() : browserHost();
+  if (host.inVsCode) $('hint').innerHTML = $('hint').innerHTML.replace('画像をここにドラッグ', 'Shift を押しながら画像をここにドラッグ');   // VS Code の決まりで、Shift が無いとタブの中に落とせない
   // 画面は 2 枚: 下の bg は画像だけ（拡大・縮小・パンした時だけ描き直す）、上の cv は印とカーソルの円（描いている間はこちらだけ描き直す）。分けておくと軽い
   const cv = $('cv'), ctx = cv.getContext('2d'), bg = $('bg'), bctx = bg.getContext('2d');
   const COLORS = [['赤', '#e5484d'], ['青', '#3e7bfa'], ['緑', '#2fb36b'], ['黄', '#f2c230']];
@@ -160,15 +186,15 @@ textarea:focus{outline:none;border-color:#7a7d85}
     im.src = url;
   }
   window.addEventListener('paste', (e) => { if (document.activeElement && document.activeElement.tagName === 'TEXTAREA') return; for (const it of e.clipboardData.items) if (it.type.startsWith('image/')) { loadBlob(it.getAsFile(), 'paste'); e.preventDefault(); return; } });
-  // ドラッグ: OS のファイルは中身（files）が、VS Code のエクスプローラーからは URI の一覧が届く。どちらも VS Code の決まりで Shift を押しながら落とす
   $('stage').addEventListener('dragover', (e) => e.preventDefault());
   $('stage').addEventListener('drop', (e) => {
     e.preventDefault();
-    const uris = (e.dataTransfer.getData('application/vnd.code.uri-list') || e.dataTransfer.getData('text/uri-list')).split(/\r?\n/).filter((l) => l && !/^(#|https?:)/.test(l));   // ブラウザから落とした画像は URL でなく中身（files）で受ける
-    if (uris.length) { vscode.postMessage({ type: 'openUri', uri: uris[0] }); return; }
-    const f = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/')); if (f) loadBlob(f, f.name.replace(/\.[^.]+$/, ''));
+    const f = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/')); if (f) { loadBlob(f, f.name.replace(/\.[^.]+$/, '')); return; }
+    // VS Code のエクスプローラーからは、中身でなく場所（URI）が届く
+    const uri = (e.dataTransfer.getData('application/vnd.code.uri-list') || e.dataTransfer.getData('text/uri-list')).split(/\r?\n/).find((l) => l && !/^(#|https?:)/.test(l)); if (host.inVsCode && uri) openFromHost(uri);
   });
-  $('bOpen').onclick = () => vscode.postMessage({ type: 'pickImage' });
+  $('bOpen').onclick = () => $('file').click();
+  $('file').onchange = () => { const f = $('file').files[0]; if (f) loadBlob(f, f.name.replace(/\.[^.]+$/, '')); $('file').value = ''; };
 
   // ---- 表示（拡大・移動）----
   function resize() { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1; cv.width = bg.width = Math.round(r.width * d); cv.height = bg.height = Math.round(r.height * d); bgKey = ''; render(); }
@@ -414,7 +440,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift' && st.draw && st.draw.constrain) shiftWhileDrawing(false); if (e.key === 'Shift' && st.shift) { st.shift = false; if (!st.shiftUsed && performance.now() - st.shiftAt < 300) setTool(st.tool === 'eraser' ? st.prevTool : 'eraser'); updateCursor(); render(); } if (e.key === ' ') { st.space = false; if (!st.pan) updateCursor(); } });
   window.addEventListener('blur', () => { st.shift = false; st.space = false; updateCursor(); });
 
-  // ---- 保存（_marked.jpg・_orig.jpg・.md を作って extension.js に渡す）----
+  // ---- 保存（_marked.jpg・_orig.jpg・.md を作って extension.js に渡す。書く場所は extension.js が決める）----
   const status = (t) => ($('stat').textContent = t);
   const R = (v) => Math.round(v), P = (q) => `(${R(q[0])}, ${R(q[1])})`;
   function where(m) {
@@ -432,7 +458,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
   function canvasOf(withMarks) { const c = document.createElement('canvas'); c.width = st.W; c.height = st.H; const g = c.getContext('2d'); g.drawImage(st.img, 0, 0); if (withMarks) { layoutLabels(); st.marks.forEach((m) => drawMark(g, m, false)); } return c; }
   function canvasOne(m) { const c = document.createElement('canvas'); c.width = st.W; c.height = st.H; const g = c.getContext('2d'); g.drawImage(st.img, 0, 0); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, 0, st.W, st.H); drawMark(g, m, false); return c; }   // 重なっている印を 1 つだけ描いた画像（元の画像は少し暗く）
   const toJpg = (c) => new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
-  $('bFolder').onclick = () => vscode.postMessage({ type: 'pickFolder' });
+  $('bFolder').onclick = async () => { if (!host.inVsCode) status('保存先は、VS Code の画面で選んでください'); try { status(await host.folder()); } catch (e) { status(e.message); } };
   async function save() {
     if (!st.img) { status('先に画像を入れてください'); return; }
     status('保存しています…');
@@ -443,20 +469,23 @@ textarea:focus{outline:none;border-color:#7a7d85}
       ...st.marks.map((m) => `| ${m.no} | ${KIND[m.kind]} | ${COLORS[m.color][0]} | ${where(m)} | ${clean(m.note) || '（なし）'} |`), ...ovLines, ''].join('\n');
     const files = [[`${base}_marked.jpg`, await toJpg(canvasOf(true))], [`${base}_orig.jpg`, await toJpg(canvasOf(false))], [`${base}.md`, new Blob([md])]];
     for (const n of ovNos) files.push([`${base}_m${n}.jpg`, await toJpg(canvasOne(st.marks[n - 1]))]);
-    const out = await Promise.all(files.map(async ([n, b]) => ({ name: n, bytes: new Uint8Array(await b.arrayBuffer()) })));
-    vscode.postMessage({ type: 'save', base, count: st.marks.length, files: out });
+    files.push(files.splice(2, 1)[0]);   // 文書（.md）は最後に書く。AI が文書を見つけた時に、画像がそろっているように
+    try {
+      let dir = '';
+      for (const [n, b] of files) dir = await host.save(n, b);
+      status(`保存しました: ${dir}/${base}（印 ${st.marks.length} 個）`);
+    } catch (e) {
+      if (host.inVsCode) { status(e.message); return; }
+      status(`${e.message}。代わりにダウンロードしました`);   // VS Code を閉じていても、描いた物が消えないように
+      for (const [n, b] of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); }
+    }
   }
   $('bSave').onclick = save;
 
   window.__shirube = { st, loadBlob, save, render };   // 確かめ用
-  // extension.js から: 開く画像の中身（image）と、画面の左上に出す知らせ（status）
-  window.addEventListener('message', (e) => {
-    const m = e.data;
-    if (m.type === 'image') loadBlob(new Blob([m.bytes], { type: m.mime }), m.name, m.source);
-    else if (m.type === 'status') status(m.text);
-  });
-  updateCursor(); resize(); window.focus();   // 開いてすぐ Ctrl+V で貼れるように
-  vscode.postMessage({ type: 'ready' });
+  async function openFromHost(uri) { try { const m = await host.image(uri); if (m) loadBlob(m.blob, m.name, m.source); } catch (e) { status(e.message); } }
+  updateCursor(); resize(); if (host.inVsCode) window.focus();   // タブを開いてすぐ Ctrl+V で貼れるように
+  openFromHost();   // 開く画像があれば受け取る
 })();
 </script>
 </body>
