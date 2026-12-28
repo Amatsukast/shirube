@@ -1,13 +1,14 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-lang="__LANG__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'nonce-__NONCE__'; connect-src 'self';">
-<title>導（しるべ）</title>
+<title>導</title>
 <!-- 導（しるべ）: 画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝えるページ。既定のブラウザか、VS Code のタブ（webview）で開く。
      画像の読み込みとファイルへの保存は extension.js が受け持つ。やりとりのしかたの違いは、下の host にまとめてある。
      保存する物は、印を描いた画像（_marked.png）・元の画像（_orig.png）・印ごとの番号と位置とメモの文書（.md）。
+     画面の文は、下の TEXT に日本語と英語をまとめてある（保存する文書も同じ言語で書く）。
      印の位置は元の画像の画素で書く（表示の拡大・移動に関係なく、元の画像のどこかが分かる）。 -->
 <style>
 /* 画像を広く見せる配置: 左にツールの棚、下にツールの帯、画像の上にファイル名と保存など、右にメモの引き出し。
@@ -45,6 +46,7 @@ body.closed #stage{right:0}
 .col{display:flex;flex-direction:column;align-items:center;gap:7px;padding:3px 0}.col .chip{width:18px;height:18px;margin:0}
 .sz{display:flex;align-items:center;gap:6px;padding:0 8px;color:var(--sub);font-size:12px;height:30px}
 .sz.v{flex-direction:column;gap:2px;padding:4px 0 2px;font-size:11px;height:auto}
+#lang{margin-top:auto;padding:5px 4px;border-radius:4px;font-size:11px;color:var(--sub);white-space:nowrap}#lang:hover{background:var(--panel2);color:var(--text)}
 .sz i{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--text)}
 #width{display:none}
 #drawer{position:absolute;top:0;right:0;bottom:0;width:300px;background:var(--panel);border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto;z-index:3}
@@ -79,29 +81,62 @@ textarea:focus{outline:none;border-color:#7a7d85}
 <body>
 <nav id="shelf"></nav>
 <main id="stage"><canvas id="bg"></canvas><canvas id="cv"></canvas><svg id="pie" viewBox="-120 -120 240 240"></svg>
-  <div id="hint">スクショを貼る（Ctrl+V）か、画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」</div>
-  <div class="float" id="name"><b>導</b><span id="stat">しるべ</span></div>
+  <div id="hint"></div>
+  <div class="float" id="name"><b>導</b><span id="stat"></span></div>
   <div class="float" id="acts"></div>
   <div class="float" id="bar"></div>
-  <button class="float b" id="openDrawer" title="メモを開く"></button>
+  <button class="float b" id="openDrawer" data-tip="showNotes"></button>
 </main>
 <aside id="drawer">
-  <div class="dh"><span id="memoIc"></span>全体のメモ<button class="x" id="closeDrawer">閉じる ›</button></div>
-  <textarea id="memo" placeholder="何についての指示か（例：タイトル画面のボタンの並び）"></textarea>
-  <div class="dh">印ごとのメモ</div>
+  <div class="dh"><span id="memoIc"></span><span data-t="overall"></span><button class="x" id="closeDrawer" data-t="hide"></button></div>
+  <textarea id="memo"></textarea>
+  <div class="dh" data-t="perMark"></div>
   <div id="list"></div>
-  <div class="help">左ドラッグ：描く／ホイール：拡大・縮小／Ctrl＋ホイール：線の太さ<br>中ボタンのドラッグか、Space を押しながら左ドラッグ：動かす／F：全体を見る<br>描いている途中に Shift：ペンは描き始めからまっすぐ（離すとまた自由な線）、矢印は 45° きざみ、丸は正円、四角は正方形<br>右ボタン：形と色のメニュー（押したまま向けて離す、か、右クリックしてから選ぶ。真ん中で離すと取り消し）<br>Shift を短く押す：消しゴムの入・切（押している間だけでも使える。矢印・丸・四角は丸ごと、ペンはなぞった所だけ消える）<br>1〜5：ペン・矢印・丸・四角・消しゴム／Ctrl+Z：一つ戻す／Ctrl+Shift+Z：やり直す／Ctrl+S：保存</div>
+  <div class="help" id="help"></div>
 </aside>
-<dialog id="ask"><p>描いた物を、まだ保存していません。<br>別の画像に替えると、印とメモが消えます。</p><div><button class="b" data-a="">やめる</button><button class="b" data-a="drop">保存せずに替える</button><button class="b save" data-a="save">保存して替える</button></div></dialog>
+<dialog id="ask"><p id="askText"></p><div><button class="b" data-a="" data-t="askCancel"></button><button class="b" data-a="drop" data-t="askDrop"></button><button class="b save" data-a="save" data-t="askSave"></button></div></dialog>
 <input type="file" id="file" accept="image/*" hidden><input type="range" id="width" min="1" max="40" value="5">
 <script nonce="__NONCE__">
 (() => {
   const $ = (id) => document.getElementById(id);
+  // ---- 画面と文書の文（日本語・英語）----
+  const TEXT = {
+    ja: {
+      app: '導（しるべ）', tagline: 'しるべ', other: 'EN', otherTip: 'Switch to English',
+      hint: 'スクショを貼る（Ctrl+V）か、画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」', hintTab: 'スクショを貼る（Ctrl+V）か、Shift を押しながら画像をここにドラッグ<br>描いたら、右の番号ごとにメモを書いて「保存」',
+      notes: 'メモ', showNotes: 'メモを開く', hide: '閉じる ›', overall: '全体のメモ', overallPh: '何についての指示か（例：タイトル画面のボタンの並び）', perMark: '印ごとのメモ', markPh: 'ここをどうしてほしいか', removeMark: 'この印を消す',
+      open: '開く', openTip: '画像を開く', undoTip: '一つ戻す', redoTip: 'やり直す（Ctrl+Y でも）', fitTip: '全体を見る', folderTip: '保存先のフォルダを選び直す', save: '保存', saveTip: '保存',
+      kind: { pen: 'ペン', arrow: '矢印', ellipse: '丸', rect: '四角', eraser: '消しゴム' }, eraserTip: '消しゴム（Shift を短く押しても入・切。押している間だけでも使える）', key: (name, n) => `${name}（${n}）`,
+      color: { red: '赤', blue: '青', green: '緑', yellow: '黄' }, lineSize: '線の太さ（Ctrl＋ホイール）', eraserSize: '消しゴムの大きさ（Ctrl＋ホイール）',
+      help: '左ドラッグ：描く／ホイール：拡大・縮小／Ctrl＋ホイール：線の太さ<br>中ボタンのドラッグか、Space を押しながら左ドラッグ：動かす／F：全体を見る<br>描いている途中に Shift：ペンは描き始めからまっすぐ（離すとまた自由な線）、矢印は 45° きざみ、丸は正円、四角は正方形<br>右ボタン：形と色のメニュー（押したまま向けて離す、か、右クリックしてから選ぶ。真ん中で離すと取り消し）<br>Shift を短く押す：消しゴムの入・切（押している間だけでも使える。矢印・丸・四角は丸ごと、ペンはなぞった所だけ消える）<br>1〜5：ペン・矢印・丸・四角・消しゴム／Ctrl+Z：一つ戻す／Ctrl+Shift+Z：やり直す／Ctrl+S：保存',
+      ask: '描いた物を、まだ保存していません。<br>別の画像に替えると、印とメモが消えます。', askCancel: 'やめる', askDrop: '保存せずに替える', askSave: '保存して替える',
+      noVsCode: 'VS Code につながりません（閉じたか、再読み込みした）', badImage: '画像として読めませんでした', noImage: '先に画像を入れてください', saving: '保存しています…', saved: (n, dir) => `保存しました（印 ${n} 個）: ${dir}`, downloaded: (why) => `${why}。代わりにダウンロードしました`, pickInVsCode: '保存先は、VS Code の画面で選んでください', tooBig: '画像が大きすぎて、書き出せませんでした',
+      none: '（なし）', bar: '／', center: (p, w, h) => `中心 ${p}・幅 ${w}・高さ ${h}`, box: (a, b) => `左上 ${a}・右下 ${b}`, pen: (a, b, p, q, via) => `始め ${a} → 終わり ${b}・範囲 左上 ${p} 右下 ${q}・通った点 ${via}`, stroke: (n) => `線 ${n}: `,
+      md: { title: '導（しるべ）', marked: '印を描いた画像', orig: '元の画像', size: (f, name, w, h) => `${f}（${name}、${w}×${h} 画素）`, source: '元のファイル', unit: '位置は元の画像の画素（左上が (0, 0)、右と下が増える）', overall: '全体のメモ', marks: '印', head: '| 番号 | 形 | 色 | 位置 | メモ |',
+        overlap: '重なっている印', overlapNote: '全部を重ねた画像では見分けにくいので、重なっている印だけ、1 つずつ描いた画像も書き出した（元の画像は少し暗くしてある）。', pair: (x, y) => `${x} と ${y} が重なっている`, only: (n) => `印 ${n} だけ` },
+    },
+    en: {
+      app: 'Shirube', tagline: 'Shirube', other: '日本語', otherTip: '日本語に切り替える',
+      hint: 'Paste a screenshot (Ctrl+V) or drag an image here<br>Draw, write a note for each number on the right, then save', hintTab: 'Paste a screenshot (Ctrl+V) or hold Shift and drag an image here<br>Draw, write a note for each number on the right, then save',
+      notes: 'Notes', showNotes: 'Show notes', hide: 'Hide ›', overall: 'Overall note', overallPh: 'What is this about? (e.g. button layout on the title screen)', perMark: 'Notes for each mark', markPh: 'What should change here?', removeMark: 'Remove this mark',
+      open: 'Open', openTip: 'Open an image', undoTip: 'Undo', redoTip: 'Redo (also Ctrl+Y)', fitTip: 'Fit to view', folderTip: 'Choose the save folder', save: 'Save', saveTip: 'Save',
+      kind: { pen: 'Pen', arrow: 'Arrow', ellipse: 'Circle', rect: 'Box', eraser: 'Eraser' }, eraserTip: 'Eraser (tap Shift to toggle, or hold it to erase temporarily)', key: (name, n) => `${name} (${n})`,
+      color: { red: 'Red', blue: 'Blue', green: 'Green', yellow: 'Yellow' }, lineSize: 'Line width (Ctrl + wheel)', eraserSize: 'Eraser size (Ctrl + wheel)',
+      help: 'Left drag: draw / Wheel: zoom / Ctrl + wheel: line width<br>Middle drag, or Space + left drag: pan / F: fit to view<br>Hold Shift while drawing: straight line (pen), 45° steps (arrow), perfect circle, square<br>Right button: shape and color menu (hold and release toward an item, or right-click and then click one; release in the center to cancel)<br>Tap Shift: toggle the eraser (or hold it). Arrows, circles and boxes are removed whole; pen lines only where you rub<br>1 to 5: pen, arrow, circle, box, eraser / Ctrl+Z: undo / Ctrl+Shift+Z: redo / Ctrl+S: save',
+      ask: 'Your drawing is not saved yet.<br>Replacing the image will remove the marks and notes.', askCancel: 'Cancel', askDrop: 'Replace without saving', askSave: 'Save and replace',
+      noVsCode: 'Cannot reach VS Code (it was closed or reloaded)', badImage: 'Could not read this as an image', noImage: 'Add an image first', saving: 'Saving…', saved: (n, dir) => `Saved (${n} ${n === 1 ? 'mark' : 'marks'}): ${dir}`, downloaded: (why) => `${why}. Downloaded the files instead`, pickInVsCode: 'Choose the folder in the VS Code window', tooBig: 'The image is too large to save',
+      none: '(none)', bar: '\\|', center: (p, w, h) => `center ${p}, width ${w}, height ${h}`, box: (a, b) => `top-left ${a}, bottom-right ${b}`, pen: (a, b, p, q, via) => `start ${a} → end ${b}, bounds top-left ${p} bottom-right ${q}, passes through ${via}`, stroke: (n) => `stroke ${n}: `,
+      md: { title: 'Shirube', marked: 'Image with marks', orig: 'Original image', size: (f, name, w, h) => `${f} (${name}, ${w}×${h} px)`, source: 'Original file', unit: 'Positions are in pixels of the original image (top-left is (0, 0); x grows to the right, y grows down)', overall: 'Overall note', marks: 'Marks', head: '| No. | Shape | Color | Position | Note |',
+        overlap: 'Overlapping marks', overlapNote: 'These marks are hard to tell apart in the combined image, so each one is also saved on its own (over a slightly darkened original).', pair: (x, y) => `${x} and ${y} overlap`, only: (n) => `Mark ${n} only` },
+    },
+  };
+  // 言語: 設定 shirube.language（extension.js が data-lang に入れる）。空なら、ブラウザの言語が日本語なら日本語、ほかは英語
+  let lang = document.documentElement.dataset.lang || (/^ja/i.test(navigator.language) ? 'ja' : 'en'), t = TEXT[lang];
   // ---- extension.js とのやりとり ----
-  // image(uri): 開く画像 { blob, name, source }（空で開いた時は null）／save(name, blob): 1 つ書いて保存先のフォルダの場所を返す／has(name): 保存先にそのファイルがあるか／folder(): 保存先を選び直して、知らせの文を返す
+  // image(uri): 開く画像 { blob, name, source }（空で開いた時は null）／save(name, blob): 1 つ書いて保存先のフォルダの場所を返す／has(name): 保存先にそのファイルがあるか／folder(): 保存先を選び直して、知らせの文を返す／language(l): 選んだ言語を設定に覚える
   function browserHost() {   // ブラウザ: この PC の中だけで受ける extension.js のサーバーに頼む
     async function ask(url, options) {
-      let r; try { r = await fetch(url, options); } catch (e) { throw new Error('VS Code につながりません（閉じたか、再読み込みした）'); }
+      let r; try { r = await fetch(url, { ...options, headers: { 'X-Lang': lang } }); } catch (e) { throw new Error(t.noVsCode); }
       if (!r.ok) throw new Error(await r.text()); return r;
     }
     return {
@@ -110,25 +145,26 @@ textarea:focus{outline:none;border-color:#7a7d85}
       save: async (name, blob) => (await ask('save/' + encodeURIComponent(name), { method: 'PUT', body: blob })).text(),
       has: async (name) => (await ask('has/' + encodeURIComponent(name))).status === 200,
       folder: async () => (await ask('folder', { method: 'POST' })).text(),
+      language: (l) => ask('language/' + l, { method: 'PUT' }),
     };
   }
   function vscodeHost() {   // VS Code のタブ: postMessage で頼み、同じ番号の返事を待つ
     const api = acquireVsCodeApi(), waiting = new Map(); let last = 0;
     window.addEventListener('message', (e) => { const w = waiting.get(e.data.id); if (!w) return; waiting.delete(e.data.id); if (e.data.error) w.reject(new Error(e.data.error)); else w.resolve(e.data.result); });
-    const ask = (type, data) => new Promise((resolve, reject) => { waiting.set(++last, { resolve, reject }); api.postMessage({ id: last, type, ...data }); });
+    const ask = (type, data) => new Promise((resolve, reject) => { waiting.set(++last, { resolve, reject }); api.postMessage({ id: last, type, lang, ...data }); });
     return {
       inVsCode: true,
       async image(uri) { const r = await ask('image', { uri }); return r && { blob: new Blob([r.bytes], { type: r.mime }), name: r.name, source: r.source }; },
       save: async (name, blob) => ask('save', { name, bytes: new Uint8Array(await blob.arrayBuffer()) }),
       has: (name) => ask('has', { name }),
       folder: () => ask('folder'),
+      language: (l) => ask('language', { language: l }),
     };
   }
   const host = typeof acquireVsCodeApi === 'function' ? vscodeHost() : browserHost();
-  if (host.inVsCode) $('hint').innerHTML = $('hint').innerHTML.replace('画像をここにドラッグ', 'Shift を押しながら画像をここにドラッグ');   // VS Code の決まりで、Shift が無いとタブの中に落とせない
   // 画面は 2 枚: 下の bg は画像だけ（拡大・縮小・パンした時だけ描き直す）、上の cv は印とカーソルの円（描いている間はこちらだけ描き直す）。分けておくと軽い
   const cv = $('cv'), ctx = cv.getContext('2d'), bg = $('bg'), bctx = bg.getContext('2d');
-  const COLORS = [['赤', '#e5484d'], ['青', '#3e7bfa'], ['緑', '#2fb36b'], ['黄', '#f2c230']];
+  const COLORS = [['red', '#e5484d'], ['blue', '#3e7bfa'], ['green', '#2fb36b'], ['yellow', '#f2c230']];
   // 画面のアイコン（24 の枠、線の太さをそろえた 1 つの描き方）
   const ICONS = {
     pen: '<path d="M4 20l1.2-4.4L15.6 5.2a2 2 0 012.8 0l.4.4a2 2 0 010 2.8L8.4 18.8z"/><path d="M13.5 7.3l3.2 3.2"/>',
@@ -145,23 +181,34 @@ textarea:focus{outline:none;border-color:#7a7d85}
     memo: '<path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4"/><path d="M8 9h8M8 12.5h5"/>',
   };
   const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
-  const TOOLS = [['pen', 1, 'ペン'], ['arrow', 2, '矢印'], ['ellipse', 3, '丸'], ['rect', 4, '四角'], ['eraser', 5, '消しゴム（Shift を短く押しても入・切。押している間だけでも使える）']];
-  const toolBtns = () => TOOLS.map(([k, n, nm]) => `<button class="t${k === 'pen' ? ' on' : ''}" data-tool="${k}" title="${nm}（${n}）">${icon(k)}<kbd>${n}</kbd></button>`).join('');
-  const chips = () => COLORS.map(([nm, c], i) => `<button class="chip${i === 0 ? ' on' : ''}" data-c="${i}" title="${nm}" style="background:${c}"></button>`).join('');
-  $('shelf').innerHTML = toolBtns() + `<span class="hs"></span><span class="col">${chips()}</span><span class="hs"></span><span class="sz v" title="線の太さ（Ctrl＋ホイール）"><i></i><b class="szv">5</b></span>`;
-  $('bar').innerHTML = toolBtns() + `<span class="vs"></span>${chips()}<span class="vs"></span><span class="sz" title="線の太さ（Ctrl＋ホイール）"><i></i><b class="szv">5</b></span>`;
-  $('acts').innerHTML = `<button class="b" id="bOpen" title="画像を開く">${icon('image')}開く</button><button class="b" id="bUndo" title="一つ戻す">${icon('undo')}<kbd>Ctrl+Z</kbd></button><button class="b" id="bRedo" title="やり直す（Ctrl+Y でも）">${icon('redo')}<kbd>Ctrl+Shift+Z</kbd></button><button class="b" id="bFit" title="全体を見る">${icon('fit')}<kbd>F</kbd></button><button class="b" id="bFolder" title="保存先のフォルダを選び直す">${icon('folder')}</button><button class="b save" id="bSave" title="保存">${icon('save')}保存<kbd>Ctrl+S</kbd></button>`;
-  $('memoIc').innerHTML = icon('memo'); $('openDrawer').innerHTML = icon('memo') + 'メモ';
+  const TOOLS = [['pen', 1], ['arrow', 2], ['ellipse', 3], ['rect', 4], ['eraser', 5]];
+  const toolBtns = () => TOOLS.map(([k, n]) => `<button class="t${k === 'pen' ? ' on' : ''}" data-tool="${k}">${icon(k)}<kbd>${n}</kbd></button>`).join('');
+  const chips = () => COLORS.map(([, c], i) => `<button class="chip${i === 0 ? ' on' : ''}" data-c="${i}" style="background:${c}"></button>`).join('');
+  $('shelf').innerHTML = toolBtns() + `<span class="hs"></span><span class="col">${chips()}</span><span class="hs"></span><span class="sz v"><i></i><b class="szv">5</b></span><button id="lang"></button>`;
+  $('bar').innerHTML = toolBtns() + `<span class="vs"></span>${chips()}<span class="vs"></span><span class="sz"><i></i><b class="szv">5</b></span>`;
+  $('acts').innerHTML = `<button class="b" id="bOpen" data-tip="openTip">${icon('image')}<span data-t="open"></span></button><button class="b" id="bUndo" data-tip="undoTip">${icon('undo')}<kbd>Ctrl+Z</kbd></button><button class="b" id="bRedo" data-tip="redoTip">${icon('redo')}<kbd>Ctrl+Shift+Z</kbd></button><button class="b" id="bFit" data-tip="fitTip">${icon('fit')}<kbd>F</kbd></button><button class="b" id="bFolder" data-tip="folderTip">${icon('folder')}</button><button class="b save" id="bSave" data-tip="saveTip">${icon('save')}<span data-t="save"></span><kbd>Ctrl+S</kbd></button>`;
+  $('memoIc').innerHTML = icon('memo'); $('openDrawer').innerHTML = icon('memo') + '<span data-t="notes"></span>';
   $('closeDrawer').onclick = () => { document.body.classList.add('closed'); resize(); };
   $('openDrawer').onclick = () => { document.body.classList.remove('closed'); resize(); };
-  const KIND = { arrow: '矢印', pen: 'ペン', ellipse: '丸', rect: '四角', eraser: '消しゴム' };
+  // 今の言語の文を画面に入れる（描いた物とメモはそのまま）
+  function applyLang() {
+    t = TEXT[lang]; document.documentElement.lang = lang; document.title = t.app;
+    document.querySelectorAll('[data-t]').forEach((el) => (el.textContent = t[el.dataset.t]));
+    document.querySelectorAll('[data-tip]').forEach((el) => (el.title = t[el.dataset.tip]));
+    TOOLS.forEach(([k, n]) => document.querySelectorAll(`[data-tool="${k}"]`).forEach((el) => (el.title = t.key(k === 'eraser' ? t.eraserTip : t.kind[k], n))));
+    document.querySelectorAll('.chip').forEach((el) => (el.title = t.color[COLORS[+el.dataset.c][0]]));
+    $('hint').innerHTML = host.inVsCode ? t.hintTab : t.hint;   // VS Code の決まりで、Shift が無いとタブの中に落とせない
+    $('help').innerHTML = t.help; $('askText').innerHTML = t.ask; $('memo').placeholder = t.overallPh; $('lang').textContent = t.other; $('lang').title = t.otherTip;
+    showSize(); renderList(); showStatus();
+  }
+  $('lang').onclick = () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLang(); host.language(lang).catch(() => {}); };   // 覚えられなくても（VS Code を閉じていても）、この画面は切り替わる
   const st = { img: null, name: '', source: '', W: 0, H: 0, marks: [], tool: 'pen', color: 0, view: { s: 1, ox: 0, oy: 0 }, draw: null, pan: null, hl: -1, shift: false, erase: null, mouse: null, pie: null, hist: [], redo: [], space: false, penW: 5, eraseSize: 24, shiftAt: 0, shiftUsed: false, prevTool: 'pen', edits: 0, savedEdits: 0, orig: '' };   // edits: 描く・消す・メモを書くたびに増える（savedEdits と違えば未保存）／orig: 保存した元の画像の名前
   const tool = () => (st.shift ? 'eraser' : st.tool);   // Shift を押している間は消しゴム（短く押して離すと、消しゴムの入・切）
 
   // ---- 色と道具のボタン ----
   document.querySelectorAll('.chip').forEach((b) => (b.onclick = () => setColor(+b.dataset.c)));
   function setColor(i) { st.color = i; document.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', +b.dataset.c === i)); updateCursor(); }
-  function setTool(t) { if (t === 'eraser' && st.tool !== 'eraser') st.prevTool = st.tool; st.tool = t; document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t)); updateCursor(); }
+  function setTool(k) { if (k === 'eraser' && st.tool !== 'eraser') st.prevTool = st.tool; st.tool = k; document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === k)); updateCursor(); }
   // カーソル: 十字（描く所は左上の (8, 8)）の右下に、今の道具の小さな絵を今の色で出す
   const ICON = {
     arrow: '<path d="M16 29 L28 17"/><path d="M21 17 H28 V24"/>',
@@ -171,13 +218,13 @@ textarea:focus{outline:none;border-color:#7a7d85}
   };
   // 太さのスライダー: 消しゴムの間は消しゴムの大きさ（直径、画面の画素）、ほかは線の太さ。Photoshop のように別々に覚える
   function syncSlider() { const w = $('width'), er = tool() === 'eraser'; w.min = er ? 4 : 1; w.max = er ? 120 : 40; w.value = er ? st.eraseSize : st.penW; showSize(); }
-  function showSize() { document.querySelectorAll('.szv').forEach((el) => (el.textContent = $('width').value)); document.querySelectorAll('.sz').forEach((el) => (el.title = tool() === 'eraser' ? '消しゴムの大きさ（Ctrl＋ホイール）' : '線の太さ（Ctrl＋ホイール）')); }
+  function showSize() { document.querySelectorAll('.szv').forEach((el) => (el.textContent = $('width').value)); document.querySelectorAll('.sz').forEach((el) => (el.title = tool() === 'eraser' ? t.eraserSize : t.lineSize)); }
   $('width').oninput = () => { if (tool() === 'eraser') st.eraseSize = +$('width').value; else st.penW = +$('width').value; render(); };
   function updateCursor() {
     syncSlider();
-    const t = tool(), col = t === 'eraser' ? '#f9a8d4' : COLORS[st.color][1], ic = ICON[t];
+    const k = tool(), col = k === 'eraser' ? '#f9a8d4' : COLORS[st.color][1], ic = ICON[k];
     const cross = '<path d="M8 1 V15 M1 8 H15" stroke="#fff" stroke-width="3"/><path d="M8 1 V15 M1 8 H15" stroke="#000" stroke-width="1"/>';
-    const body = t === 'eraser'   // 消しゴム: 斜めに置いた消しゴム（先が桃色、胴が水色）
+    const body = k === 'eraser'   // 消しゴム: 斜めに置いた消しゴム（先が桃色、胴が水色）
       ? '<g stroke-linejoin="round"><path d="M13 25 L22 16 L29 23 L20 32 Z" fill="#fff" stroke="#fff" stroke-width="4"/><path d="M13 25 L17 21 L24 28 L20 32 Z" fill="#f9a8d4" stroke="#333" stroke-width="1.2"/><path d="M17 21 L22 16 L29 23 L24 28 Z" fill="#7dd3fc" stroke="#333" stroke-width="1.2"/></g>'
       : `<g stroke="#fff" stroke-width="5" stroke-linejoin="round">${ic}</g><g stroke="${col}" stroke-width="2.5" stroke-linejoin="round">${ic}</g>`;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><g stroke-linecap="round" fill="none">${cross}${body}</g></svg>`;
@@ -190,9 +237,9 @@ textarea:focus{outline:none;border-color:#7a7d85}
     const url = URL.createObjectURL(blob), im = new Image();
     im.onload = async () => {
       if (!(await okToReplace())) { URL.revokeObjectURL(url); return; }
-      st.img = im; st.W = im.naturalWidth; st.H = im.naturalHeight; st.name = name || 'image'; st.source = source || ''; st.marks = []; st.hist = []; st.redo = []; st.draw = null; st.erase = null; st.hl = -1; st.orig = ''; st.savedEdits = st.edits; $('memo').value = ''; $('hint').style.display = 'none'; fit(); renderList(); status(`${st.name}　${st.W}×${st.H}`);
+      st.img = im; st.W = im.naturalWidth; st.H = im.naturalHeight; st.name = name || 'image'; st.source = source || ''; st.marks = []; st.hist = []; st.redo = []; st.draw = null; st.erase = null; st.hl = -1; st.orig = ''; st.savedEdits = st.edits; $('memo').value = ''; $('hint').style.display = 'none'; fit(); renderList(); status(() => `${st.name}　${st.W}×${st.H}`);
     };
-    im.onerror = () => { URL.revokeObjectURL(url); status('画像として読めませんでした'); };
+    im.onerror = () => { URL.revokeObjectURL(url); status(() => t.badImage); };
     im.src = url;
   }
   // 描いた物を保存していない時は、画像を替える前に聞く（VS Code のタブでは confirm() が使えないので、自前の小さな画面を出す）
@@ -433,7 +480,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
     const L = $('list'); L.innerHTML = '';
     st.marks.forEach((m, i) => {
       const d = document.createElement('div'); d.className = 'mk';
-      d.innerHTML = `<div class="no" style="background:${COLORS[m.color][1]}">${m.no}</div><div><div class="kind">${KIND[m.kind]}</div><textarea placeholder="ここをどうしてほしいか"></textarea></div><button class="del" title="この印を消す">×</button>`;
+      d.innerHTML = `<div class="no" style="background:${COLORS[m.color][1]}">${m.no}</div><div><div class="kind">${t.kind[m.kind]}</div><textarea placeholder="${t.markPh}"></textarea></div><button class="del" title="${t.removeMark}">×</button>`;
       const ta = d.querySelector('textarea'); ta.value = m.note; ta.oninput = () => { m.note = ta.value; st.edits++; };
       d.onmouseenter = () => { st.hl = i; d.classList.add('hl'); render(); }; d.onmouseleave = () => { st.hl = -1; d.classList.remove('hl'); render(); };
       d.querySelector('.del').onclick = () => { pushHist(); st.marks.splice(i, 1); renumber(); st.hl = -1; renderList(); render(); };
@@ -462,45 +509,47 @@ textarea:focus{outline:none;border-color:#7a7d85}
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
     if (e.key === ' ') { e.preventDefault(); if (!st.space) { st.space = true; if (!st.pan) cv.style.cursor = 'grab'; } return; }   // Space を押しながら左ドラッグで動かす
     if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) { fit(); return; }
-    const t = { 1: 'pen', 2: 'arrow', 3: 'ellipse', 4: 'rect', 5: 'eraser' }[e.key]; if (t) setTool(t);
+    const k = { 1: 'pen', 2: 'arrow', 3: 'ellipse', 4: 'rect', 5: 'eraser' }[e.key]; if (k) setTool(k);
   });
   // Shift を短く押して離したら、消しゴムの入・切
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift' && st.draw && st.draw.constrain) shiftWhileDrawing(false); if (e.key === 'Shift' && st.shift) { st.shift = false; if (!st.shiftUsed && performance.now() - st.shiftAt < 300) setTool(st.tool === 'eraser' ? st.prevTool : 'eraser'); updateCursor(); render(); } if (e.key === ' ') { st.space = false; if (!st.pan) updateCursor(); } });
   window.addEventListener('blur', () => { st.shift = false; st.space = false; updateCursor(); });
 
   // ---- 保存（_marked.png・_orig.png・.md を作って extension.js に渡す。書く場所は extension.js が決める）----
-  const status = (t) => ($('stat').textContent = $('stat').title = t);
+  let says = () => t.tagline;   // 今の知らせ。言語を変えた時に出し直せるように、文でなく関数で覚える
+  function showStatus() { $('stat').textContent = $('stat').title = says(); }
+  function status(f) { says = typeof f === 'function' ? f : () => f; showStatus(); }
   const R = (v) => Math.round(v), P = (q) => `(${R(q[0])}, ${R(q[1])})`;
   function where(m) {
     const [a, b] = m.pts ? [m.pts[0], m.pts[m.pts.length - 1]] : [];
     if (m.kind === 'arrow') return `${P(a)} → ${P(b)}`;
-    if (m.kind === 'ellipse') return `中心 ${P([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])}・幅 ${R(Math.abs(b[0] - a[0]))}・高さ ${R(Math.abs(b[1] - a[1]))}`;
-    if (m.kind === 'rect') return `左上 ${P([Math.min(a[0], b[0]), Math.min(a[1], b[1])])}・右下 ${P([Math.max(a[0], b[0]), Math.max(a[1], b[1])])}`;
+    if (m.kind === 'ellipse') return t.center(P([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), R(Math.abs(b[0] - a[0])), R(Math.abs(b[1] - a[1])));
+    if (m.kind === 'rect') return t.box(P([Math.min(a[0], b[0]), Math.min(a[1], b[1])]), P([Math.max(a[0], b[0]), Math.max(a[1], b[1])]));
     return m.segs.map((sg, k) => {   // ペン: 線ごと（消しゴムで切れていると複数）
       const xs = sg.map((q) => q[0]), ys = sg.map((q) => q[1]), n = sg.length, step = Math.max(1, Math.ceil(n / 16)), thin = sg.filter((_, i) => i % step === 0 || i === n - 1);
-      return `${m.segs.length > 1 ? `線 ${k + 1}: ` : ''}始め ${P(sg[0])} → 終わり ${P(sg[n - 1])}・範囲 左上 ${P([Math.min(...xs), Math.min(...ys)])} 右下 ${P([Math.max(...xs), Math.max(...ys)])}・通った点 ${thin.map(P).join(' ')}`;
+      return (m.segs.length > 1 ? t.stroke(k + 1) : '') + t.pen(P(sg[0]), P(sg[n - 1]), P([Math.min(...xs), Math.min(...ys)]), P([Math.max(...xs), Math.max(...ys)]), thin.map(P).join(' '));
     }).join('<br>');
   }
-  const clean = (t) => (t || '').replace(/\r?\n/g, ' ').replace(/\|/g, '／').trim();
+  const clean = (text) => (text || '').replace(/\r?\n/g, ' ').replace(/\|/g, t.bar).trim();
   function stamp() { const d = new Date(), z = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`; }
   function canvasOf(under) { const c = document.createElement('canvas'); c.width = st.W; c.height = st.H; const g = c.getContext('2d'); if (under) { g.fillStyle = UNDER; g.fillRect(0, 0, st.W, st.H); } g.drawImage(st.img, 0, 0); return [c, g]; }
   const origImage = () => canvasOf(false)[0];   // 元の画像（透明な所は透明のまま）
   function allMarks() { const [c, g] = canvasOf(true); st.marks.forEach((m) => drawMark(g, m, false)); return c; }
   function oneMark(m) { const [c, g] = canvasOf(true); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, 0, st.W, st.H); drawMark(g, m, false); return c; }   // 重なっている印を 1 つだけ描いた画像（元の画像は少し暗く）
-  const toPng = (c) => new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('画像が大きすぎて、書き出せませんでした'))), 'image/png'));
-  $('bFolder').onclick = async () => { if (!host.inVsCode) status('保存先は、VS Code の画面で選んでください'); try { status(await host.folder()); } catch (e) { status(e.message); } };
+  const toPng = (c) => new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error(t.tooBig))), 'image/png'));
+  $('bFolder').onclick = async () => { if (!host.inVsCode) status(() => t.pickInVsCode); try { status(await host.folder()); } catch (e) { status(e.message); } };
   let saving = null;
   const save = () => (saving ??= saveNow().catch((e) => { status(e.message); return false; }).finally(() => { saving = null; }));   // 保存している間にもう一度押しても、二重に書かない。保存できたら true
   async function saveNow() {
-    if (!st.img) { status('先に画像を入れてください'); return false; }
-    const edits = st.edits;
-    status('保存しています…');
+    if (!st.img) { status(() => t.noImage); return false; }
+    const edits = st.edits, w = t.md;
+    status(() => t.saving);
     const base = `${stamp()}_${st.name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}`;
     layoutLabels(); const ov = overlaps(), ovNos = [...new Set(ov.flat())].sort((x, y) => x - y);
-    const ovLines = ov.length ? ['', '## 重なっている印', '', '全部を重ねた画像では見分けにくいので、重なっている印だけ、1 つずつ描いた画像も書き出した（元の画像は少し暗くしてある）。', '', ...ov.map(([x, y]) => `- ${x} と ${y} が重なっている`), '', ...ovNos.map((n) => `- 印 ${n} だけ: ${base}_m${n}.png`)] : [];
+    const ovLines = ov.length ? ['', `## ${w.overlap}`, '', w.overlapNote, '', ...ov.map(([x, y]) => `- ${w.pair(x, y)}`), '', ...ovNos.map((n) => `- ${w.only(n)}: ${base}_m${n}.png`)] : [];
     const keep = st.orig && (await host.has(st.orig).catch(() => false)), orig = keep ? st.orig : `${base}_orig.png`;   // 同じ画像に描き足して保存した時は、前に書いた元の画像を使い回す
-    const md = [`# 導（しるべ） ${base}`, '', `- 印を描いた画像: ${base}_marked.png`, `- 元の画像: ${orig}（${st.name}、${st.W}×${st.H} 画素）`, ...(st.source ? [`- 元のファイル: ${st.source}`] : []), '- 位置は元の画像の画素（左上が (0, 0)、右と下が増える）', '', '## 全体のメモ', '', clean($('memo').value) || '（なし）', '', '## 印', '', '| 番号 | 形 | 色 | 位置 | メモ |', '|---|---|---|---|---|',
-      ...st.marks.map((m) => `| ${m.no} | ${KIND[m.kind]} | ${COLORS[m.color][0]} | ${where(m)} | ${clean(m.note) || '（なし）'} |`), ...ovLines, ''].join('\n');
+    const md = [`# ${w.title} ${base}`, '', `- ${w.marked}: ${base}_marked.png`, `- ${w.orig}: ${w.size(orig, st.name, st.W, st.H)}`, ...(st.source ? [`- ${w.source}: ${st.source}`] : []), `- ${w.unit}`, '', `## ${w.overall}`, '', clean($('memo').value) || t.none, '', `## ${w.marks}`, '', w.head, '|---|---|---|---|---|',
+      ...st.marks.map((m) => `| ${m.no} | ${t.kind[m.kind]} | ${t.color[COLORS[m.color][0]]} | ${where(m)} | ${clean(m.note) || t.none} |`), ...ovLines, ''].join('\n');
     const files = [[`${base}_marked.png`, await toPng(allMarks())]];
     if (!keep) files.push([orig, await toPng(origImage())]);
     for (const n of ovNos) files.push([`${base}_m${n}.png`, await toPng(oneMark(st.marks[n - 1]))]);
@@ -509,10 +558,10 @@ textarea:focus{outline:none;border-color:#7a7d85}
       let dir = '';
       for (const [n, b] of files) dir = await host.save(n, b);
       st.orig = orig;
-      status(`保存しました（印 ${st.marks.length} 個）: ${dir}`);
+      const n = st.marks.length; status(() => t.saved(n, dir));
     } catch (e) {
       if (host.inVsCode) { status(e.message); return false; }
-      status(`${e.message}。代わりにダウンロードしました`);   // VS Code を閉じていても、描いた物が消えないように
+      status(() => t.downloaded(e.message));   // VS Code を閉じていても、描いた物が消えないように
       for (const [n, b] of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); }
     }
     st.savedEdits = edits;
@@ -522,7 +571,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
 
   window.__shirube = { st, loadBlob, save, render };   // 確かめ用
   async function openFromHost(uri) { try { const m = await host.image(uri); if (m) loadBlob(m.blob, m.name, m.source); } catch (e) { status(e.message); } }
-  updateCursor(); resize(); if (host.inVsCode) window.focus();   // タブを開いてすぐ Ctrl+V で貼れるように
+  applyLang(); updateCursor(); resize(); if (host.inVsCode) window.focus();   // タブを開いてすぐ Ctrl+V で貼れるように
   openFromHost();   // 開く画像があれば受け取る
 })();
 </script>

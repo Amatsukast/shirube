@@ -1,8 +1,8 @@
 {
   "name": "shirube",
-  "displayName": "導（しるべ）",
-  "description": "画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝える。描いた画像と、印ごとの位置とメモの文書を保存する。",
-  "version": "0.3.0",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.4.0",
   "publisher": "amatsukast",
   "license": "MIT",
   "repository": {
@@ -30,12 +30,12 @@
     "commands": [
       {
         "command": "shirube.new",
-        "title": "空で開く（スクショを貼る・画像をドラッグ）",
-        "category": "導（しるべ）"
+        "title": "%new%",
+        "category": "%category%"
       },
       {
         "command": "shirube.openImage",
-        "title": "導で描く"
+        "title": "%openImage%"
       }
     ],
     "menus": {
@@ -61,7 +61,7 @@
       ]
     },
     "configuration": {
-      "title": "導（しるべ）",
+      "title": "%displayName%",
       "properties": {
         "shirube.openIn": {
           "type": "string",
@@ -70,22 +70,43 @@
             "vscode"
           ],
           "enumItemLabels": [
-            "既定のブラウザ",
-            "VS Code のタブ"
+            "%openIn.browser%",
+            "%openIn.vscode%"
           ],
           "enumDescriptions": [
-            "広い画面で描ける。画像はそのままドラッグして入れられる。",
-            "VS Code の中で開く。画像をドラッグして入れる時は Shift を押しながら。"
+            "%openIn.browser.d%",
+            "%openIn.vscode.d%"
           ],
           "default": "browser",
           "order": 1,
-          "description": "描くページをどこで開くか。"
+          "description": "%openIn%"
         },
         "shirube.saveFolder": {
           "type": "string",
           "default": "",
-          "markdownDescription": "描いた物を保存するフォルダ。空なら、ワークスペースの最初のフォルダの `.shirube/`（Git に混ざらないように `.gitignore` も置く）。相対パスは、ワークスペースの最初のフォルダから数える。",
+          "markdownDescription": "%saveFolder%",
           "order": 2
+        },
+        "shirube.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "ja",
+            "en"
+          ],
+          "enumItemLabels": [
+            "%language.auto%",
+            "日本語",
+            "English"
+          ],
+          "enumDescriptions": [
+            "%language.auto.d%",
+            "",
+            ""
+          ],
+          "default": "auto",
+          "order": 3,
+          "description": "%language%"
         }
       }
     }

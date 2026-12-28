@@ -11,7 +11,7 @@
 ## 使い方
 
 1. 画像を開く。描くページが、既定のブラウザで開く（設定 `shirube.openIn` で、VS Code のタブに変えられる）。
-   - エクスプローラーで画像を右クリック →「導で描く」
+   - エクスプローラーで画像を右クリック →「導で描く」（VS Code が日本語表示でなければ「Draw with Shirube（導で描く）」）
    - コマンドパレットの「導（しるべ）: 空で開く」か、ステータスバーの「導」で空のページを開き、スクショを貼る（`Ctrl+V`）か、画像をドラッグして入れる（VS Code のタブで開いているときは、`Shift` を押しながら落とす）。
    - AI がチャットに出した「導で描く」のリンクを押す（下の「AI の準備」）。
 2. 左ドラッグで描く。印には番号が付くので、右の番号ごとに「ここをどうしてほしいか」を書く。
@@ -28,9 +28,13 @@
 
 開ける画像は png・jpg・webp・gif・bmp・avif。描いた物は、タブを閉じると消えるので、先に保存する。保存していないときは、別の画像に替える前と、ブラウザのタブを閉じる前に確認が出る（VS Code のタブを閉じるときは出ない）。ブラウザで描くときも、保存するまでは VS Code を開いておく（閉じていると、代わりにダウンロードになる）。
 
+## 言語
+
+描くページと保存する文書は、日本語と英語に対応している。はじめは、ブラウザ（VS Code のタブで開くときは OS）が日本語なら日本語、ほかは英語。ページの左下のボタンか、設定 `shirube.language` で変えられる。選んだ言語は覚えていて、切り替えても、描いた印とメモはそのまま残る。メニューと設定の説明は、VS Code の表示言語に合わせて出る。
+
 ## 保存する物
 
-保存先は、ワークスペースの最初のフォルダの `.shirube/`。描いた画像がプロジェクトの Git に混ざらないように、`.shirube/.gitignore` も置く。場所を変えるときは、ページの上のフォルダのボタンか、設定 `shirube.saveFolder`。ボタンを押すと、フォルダを選ぶ画面が VS Code に出る。
+保存先は、ワークスペースの最初のフォルダの `.shirube/`。描いた画像がプロジェクトの Git に混ざらないように、`.shirube/.gitignore` も置く。場所を変えるときは、ページの上のフォルダのボタンか、設定 `shirube.saveFolder`。ボタンを押すと、フォルダを選ぶ画面が VS Code に出る。VS Code でフォルダを開いていないときは、ホームフォルダの `.shirube/` に保存する。
 
 | ファイル | 中身 |
 |---|---|
@@ -43,7 +47,14 @@
 
 ## AI の準備
 
-[skills/shirube/SKILL.md](skills/shirube/SKILL.md) に、描いた物の受け取り方と、「導で描く」のリンクの作り方が書いてある。Claude Code なら、`skills/shirube` のフォルダを `~/.claude/skills/` にコピーする。ほかの AI なら、中身を指示のファイルに貼る。
+[skills/shirube/SKILL.md](skills/shirube/SKILL.md) に、描いた物の受け取り方と、「導で描く」のリンクの作り方が書いてある（英語。日本語で頼めば、日本語で返る）。これを AI に渡しておかないと、「描いた」と言っても、AI は何を読めばいいか分からない。
+
+- **Claude Code:** `shirube` のフォルダを、丸ごと `~/.claude/skills/` にコピーする（`~/.claude/skills/shirube/SKILL.md` になる）。Claude Code が自動で見つけるので、メモリや CLAUDE.md に書き足す必要はない。
+- **ほかの AI:** `SKILL.md` の中身を、その AI の指示のファイルに貼る。
+
+コピー元は、このリポジトリの `skills/shirube` か、拡張を入れたフォルダの中（`~/.vscode/extensions/amatsukast.shirube-<版>/skills/shirube`）。拡張を新しくしたときは、スキルもコピーし直す（自動では新しくならない）。
+
+AI が見つけやすいように、最後に保存した文書の場所を、いつも `~/.shirube/latest.txt` に書いておく。保存先を変えても、AI の設定を直さなくていい。
 
 リンクの仕組み：AI が、画像のパスを 1 行書いた `.shirube` という拡張子のファイルを作り、チャットにそのリンクを出す。押すと、その画像が入った状態で導が開く。
 
@@ -53,7 +64,7 @@
 
 ## 入れ方
 
-[Releases](https://github.com/Amatsukast/shirube/releases) から `.vsix` をダウンロードして、VS Code の拡張機能の画面の「…」→「VSIX からのインストール」で選ぶ。または `code --install-extension shirube-0.3.0.vsix`。
+[Releases](https://github.com/Amatsukast/shirube/releases) から `.vsix` をダウンロードして、VS Code の拡張機能の画面の「…」→「VSIX からのインストール」で選ぶ。または `code --install-extension shirube-0.4.0.vsix`。
 
 `.vsix` を作るとき：`dist` フォルダを作ってから `npx @vscode/vsce package --out dist/`
 
