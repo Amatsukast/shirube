@@ -2,7 +2,7 @@
   "name": "shirube",
   "displayName": "導（しるべ）",
   "description": "画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝える。描いた画像と、印ごとの位置とメモの文書を保存する。",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "amatsukast",
   "license": "MIT",
   "repository": {

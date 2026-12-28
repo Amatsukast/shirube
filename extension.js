@@ -49,6 +49,7 @@ async function openInTab(context, image, viewColumn) {
       return { ...data, bytes: new Uint8Array(data.bytes) };
     },
     save: ({ name, bytes }) => save(name, new Uint8Array(bytes)),
+    has: ({ name }) => has(name),
     folder: chooseFolder,
   };
   panel.webview.onDidReceiveMessage(async (m) => {
@@ -90,6 +91,7 @@ async function handle(context, req, res) {
     const m = await readImage(image);
     return reply(res, 200, Buffer.from(m.bytes), { "Content-Type": m.mime, "X-Name": encodeURIComponent(m.name), "X-Source": encodeURIComponent(m.source) });
   }
+  if (route === "GET has") return reply(res, (await has(decodeURIComponent(name || ""))) ? 200 : 204);
   if (route === "POST folder") return reply(res, 200, await chooseFolder());
   if (route === "PUT save") return reply(res, 200, await save(decodeURIComponent(name || ""), await bodyOf(req)));
   return reply(res, 404);
@@ -134,15 +136,24 @@ async function pickFolder() {
   return picked[0];
 }
 
-// 1 つ書いて、保存先のフォルダの名前を返す
+const NAME = /^[^\\/:*?"<>|]+\.(png|md)$/; // 保存先に書ける名前（フォルダをたどる名前と、画像と文書以外は断る）
+
+// 保存先に、そのファイルがあるか
+async function has(name) {
+  const dir = saveFolder();
+  if (!dir || !NAME.test(name)) return false;
+  try { await fs.stat(vscode.Uri.joinPath(dir, name)); return true; } catch { return false; }
+}
+
+// 1 つ書いて、保存先のフォルダの場所を返す
 async function save(name, bytes) {
-  if (!/^[^\\/:*?"<>|]+\.(jpg|md)$/.test(name)) throw new Error(`保存できない名前です: ${name}`);
+  if (!NAME.test(name)) throw new Error(`保存できない名前です: ${name}`);
   const dir = saveFolder() || (await pickFolder()); // フォルダを開いていない時だけ聞く
   if (!dir) throw new Error("保存先を選ばなかったので、保存していません");
   await fs.createDirectory(dir);
   if (path.posix.basename(dir.path) === DEFAULT_FOLDER) await ignoreInGit(dir);
   await fs.writeFile(vscode.Uri.joinPath(dir, name), bytes);
-  return path.posix.basename(dir.path);
+  return dir.fsPath;
 }
 
 // 描いた画像がプロジェクトの Git に混ざらないように、.shirube/ の中に、全部を無視する .gitignore を置く
