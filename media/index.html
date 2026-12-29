@@ -8,7 +8,7 @@
 <!-- 導（しるべ）: 画像に線・矢印・丸・四角を描いて、AI に「ここをこう」と伝えるページ。既定のブラウザか、VS Code のタブ（webview）で開く。
      画像の読み込みとファイルへの保存は extension.js が受け持つ。やりとりのしかたの違いは、下の host にまとめてある。
      保存する物は、印を描いた画像（_marked.jpg）・元の画像（_orig.jpg）・印ごとの番号と位置とメモの文書（.md）。
-     印の位置は元の画像の画素で書く（表示の拡大・移動に関係なく、元の画像のどこかが分かる）。 -->
+     印の位置は元の画像のピクセルで書く（表示の拡大・移動に関係なく、元の画像のどこかが分かる）。 -->
 <style>
 /* 画像を広く見せる配置: 左にツールの棚、下にツールの帯、画像の上にファイル名と保存など、右にメモの引き出し。
    右ボタンのメニューは細い輪で、上下左右が形、斜めの丸い点が色、真ん中は透かす。 */
@@ -29,7 +29,7 @@ body.closed #stage{right:0}
 .float{position:absolute;background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;gap:2px;padding:3px;z-index:4}
 #name{left:12px;top:12px;padding:5px 10px;gap:10px}#name b{letter-spacing:.06em}#stat{color:var(--sub)}
 #acts{right:12px;top:12px}#acts .b{white-space:nowrap}
-/* タブが狭い時: ファイル名と知らせを 2 行目へ下げ、もっと狭ければキーの表示を隠す（ボタンと重なって、保存の知らせが読めなくなるため） */
+/* タブが狭い時: ファイル名と知らせを 2 行目へ下げ、もっと狭ければキーの表示を隠す（ボタンと重なって、保存の通知が読めなくなるため） */
 #stage{container-type:inline-size}
 @container (max-width:760px){#name{top:56px;max-width:calc(100% - 110px)}#stat{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 @container (max-width:500px){#acts kbd{display:none}}
@@ -93,7 +93,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
 (() => {
   const $ = (id) => document.getElementById(id);
   // ---- extension.js とのやりとり ----
-  // image(uri): 開く画像 { blob, name, source }（空で開いた時は null）／save(name, blob): 1 つ書いて保存先のフォルダの名前を返す／folder(): 保存先を選び直して、知らせの文を返す
+  // image(uri): 開く画像 { blob, name, source }（空で開いた時は null）／save(name, blob): 1 つ書いて保存先のフォルダの名前を返す／folder(): 保存先を選び直して、通知の文を返す
   function browserHost() {   // ブラウザ: この PC の中だけで受ける extension.js のサーバーに頼む
     async function ask(url, options) {
       let r; try { r = await fetch(url, options); } catch (e) { throw new Error('VS Code につながりません（閉じたか、再読み込みした）'); }
@@ -162,7 +162,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
     ellipse: '<ellipse cx="23" cy="23" rx="7.5" ry="5.5"/>',
     rect: '<rect x="15.5" y="17.5" width="14" height="11"/>',
   };
-  // 太さのスライダー: 消しゴムの間は消しゴムの大きさ（直径、画面の画素）、ほかは線の太さ。Photoshop のように別々に覚える
+  // 太さのスライダー: 消しゴムの間は消しゴムの大きさ（直径、画面のピクセル）、ほかは線の太さ。Photoshop のように別々に覚える
   function syncSlider() { const w = $('width'), er = tool() === 'eraser'; w.min = er ? 4 : 1; w.max = er ? 120 : 40; w.value = er ? st.eraseSize : st.penW; showSize(); }
   function showSize() { document.querySelectorAll('.szv').forEach((el) => (el.textContent = $('width').value)); document.querySelectorAll('.sz').forEach((el) => (el.title = tool() === 'eraser' ? '消しゴムの大きさ（Ctrl＋ホイール）' : '線の太さ（Ctrl＋ホイール）')); }
   $('width').oninput = () => { if (tool() === 'eraser') st.eraseSize = +$('width').value; else st.penW = +$('width').value; render(); };
@@ -207,7 +207,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
   window.addEventListener('resize', resize);
 
   // ---- 描く ----
-  const labelR = () => Math.max(14, Math.round(Math.max(st.W, st.H) / 75));   // 番号の丸の大きさ（元の画像の画素）
+  const labelR = () => Math.max(14, Math.round(Math.max(st.W, st.H) / 75));   // 番号の丸の大きさ（元の画像のピクセル）
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('pointerdown', (e) => {
     if (st.pie) { if (e.button === 0) { pieMove(e); pickPie(); } else closePie(); e.preventDefault(); return; }   // 右クリックで出したメニューは、左クリックで選ぶ
@@ -275,7 +275,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
 
   // ---- 消しゴム（矢印・丸・四角は触れたら丸ごと、ペンはなぞった所の点だけ消す）----
   const segDist = (p, a, b) => { const ex = b[0] - a[0], ey = b[1] - a[1], l = ex * ex + ey * ey, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / l)) : 0; return Math.hypot(a[0] + ex * t - p[0], a[1] + ey * t - p[1]); };
-  const eraseR = () => st.eraseSize / 2 * (cv.width / cv.getBoundingClientRect().width) / st.view.s;   // 消しゴムの半径（大きさは直径。画面の画素）
+  const eraseR = () => st.eraseSize / 2 * (cv.width / cv.getBoundingClientRect().width) / st.view.s;   // 消しゴムの半径（大きさは直径。画面のピクセル）
   function outline(m) {   // 矢印・丸・四角の線（点の並び）
     const [a, b] = [m.pts[0], m.pts[m.pts.length - 1]];
     if (m.kind === 'arrow') return [a, b];
@@ -367,7 +367,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
       m.anchor = a; m.lp = cands.find(free) || a; placed.push(m.lp);
     });
   }
-  // 重なっている印の組（線どうしが、太さの半分ずつ＋12 画素より近い、か、番号の丸が重なる）
+  // 重なっている印の組（線どうしが、太さの半分ずつ＋12 ピクセルより近い、か、番号の丸が重なる）
   function overlaps() {
     const pts = st.marks.map(strokePts), r = labelR(), out = [];
     for (let i = 0; i < st.marks.length; i++) for (let j = i + 1; j < st.marks.length; j++) {
@@ -465,7 +465,7 @@ textarea:focus{outline:none;border-color:#7a7d85}
     const base = `${stamp()}_${st.name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}`;
     layoutLabels(); const ov = overlaps(), ovNos = [...new Set(ov.flat())].sort((x, y) => x - y);
     const ovLines = ov.length ? ['', '## 重なっている印', '', '全部を重ねた画像では見分けにくいので、重なっている印だけ、1 つずつ描いた画像も書き出した（元の画像は少し暗くしてある）。', '', ...ov.map(([x, y]) => `- ${x} と ${y} が重なっている`), '', ...ovNos.map((n) => `- 印 ${n} だけ: ${base}_m${n}.jpg`)] : [];
-    const md = [`# 導（しるべ） ${base}`, '', `- 印を描いた画像: ${base}_marked.jpg`, `- 元の画像: ${base}_orig.jpg（${st.name}、${st.W}×${st.H} 画素）`, ...(st.source ? [`- 元のファイル: ${st.source}`] : []), '- 位置は元の画像の画素（左上が (0, 0)、右と下が増える）', '', '## 全体のメモ', '', clean($('memo').value) || '（なし）', '', '## 印', '', '| 番号 | 形 | 色 | 位置 | メモ |', '|---|---|---|---|---|',
+    const md = [`# 導（しるべ） ${base}`, '', `- 印を描いた画像: ${base}_marked.jpg`, `- 元の画像: ${base}_orig.jpg（${st.name}、${st.W}×${st.H} ピクセル）`, ...(st.source ? [`- 元のファイル: ${st.source}`] : []), '- 位置は元の画像のピクセル（左上が (0, 0)、右と下が増える）', '', '## 全体のメモ', '', clean($('memo').value) || '（なし）', '', '## 印', '', '| 番号 | 形 | 色 | 位置 | メモ |', '|---|---|---|---|---|',
       ...st.marks.map((m) => `| ${m.no} | ${KIND[m.kind]} | ${COLORS[m.color][0]} | ${where(m)} | ${clean(m.note) || '（なし）'} |`), ...ovLines, ''].join('\n');
     const files = [[`${base}_marked.jpg`, await toJpg(canvasOf(true))], [`${base}_orig.jpg`, await toJpg(canvasOf(false))], [`${base}.md`, new Blob([md])]];
     for (const n of ovNos) files.push([`${base}_m${n}.jpg`, await toJpg(canvasOne(st.marks[n - 1]))]);
