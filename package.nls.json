@@ -1,0 +1,16 @@
+{
+  "displayName": "Shirube（導）",
+  "description": "Draw lines, arrows, circles and boxes on an image to tell your AI \"change this, like so\". Saves the marked-up image and a file with the position and note of each mark.",
+  "new": "Open Empty Page: Paste a Screenshot or Drop an Image（空で開く）",
+  "openImage": "Draw with Shirube（導で描く）",
+  "category": "Shirube（導）",
+  "openIn": "Where to open the drawing page.",
+  "openIn.browser": "Default browser",
+  "openIn.vscode": "VS Code tab",
+  "openIn.browser.d": "More room to draw. Images can be dragged in directly.",
+  "openIn.vscode.d": "Opens inside VS Code. Hold Shift while dragging an image in.",
+  "saveFolder": "Folder for saved drawings. If empty, `.shirube/` in the first folder of the workspace (with a `.gitignore` so that it stays out of Git). Relative paths start from the first folder of the workspace. If no folder is open, your home folder is used instead of the workspace.",
+  "language": "Language of the drawing page and the saved files.",
+  "language.auto": "Auto",
+  "language.auto.d": "Japanese if your browser (or, in a VS Code tab, your OS) is in Japanese. Otherwise English."
+}
