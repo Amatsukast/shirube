@@ -220,15 +220,30 @@ async function imageOf(pointer) {
   throw new Problem("notFound", line);
 }
 
+// 開いている間にタブの一覧が作り直されると、先に取ったタブでは閉じられないので、場所で探し直して閉じる。
+// 少し遅れてもう一度現れることもあるので、短い間だけ見張る。
+const CLOSE_WATCH = [0, 150, 400, 800]; // 閉じに行くまでの待ち時間（ミリ秒）
+
+async function closePointer(key) {
+  for (const ms of CLOSE_WATCH) {
+    if (ms) await new Promise((r) => setTimeout(r, ms));
+    const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => isPointer(t) && !t.isDirty && t.input.uri.toString() === key);
+    try { if (tabs.length) await vscode.window.tabGroups.close(tabs, true); } catch { /* 次の回でもう一度探す */ }
+  }
+}
+
 function watchPointers(context) {
   let known = pointerTabs();
-  context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(async () => {
+  const busy = new Set(); // 開いてから閉じ終わるまでのリンク。この間にもう一度現れても、ページは 1 つだけ開く
+  context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => {
     const before = known;
     known = pointerTabs();
     for (const g of vscode.window.tabGroups.all) for (const t of g.tabs) {
-      if (!isPointer(t) || t.isDirty || before.has(t.input.uri.toString())) continue;
-      await tryOpen(context, () => imageOf(t.input.uri), g.viewColumn);
-      try { await vscode.window.tabGroups.close(t); } catch { /* もう閉じている */ }
+      if (!isPointer(t) || t.isDirty) continue;
+      const uri = t.input.uri, key = uri.toString();
+      if (before.has(key) || busy.has(key)) continue;
+      busy.add(key);
+      tryOpen(context, () => imageOf(uri), g.viewColumn).then(() => closePointer(key)).finally(() => busy.delete(key));
     }
   }));
 }
